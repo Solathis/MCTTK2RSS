@@ -203,5 +203,6 @@ docker compose up -d --build           # 容器化运行，默认每小时一轮
 
 本工具以 [GPL-3.0-or-later](https://www.gnu.org/licenses/gpl-3.0.zh-cn.html) 协议发布
 （即 GPL-3.0 或其任何更新版本，由使用者选择）。
+版权与许可声明（英文原文 + 中文参考译文）见 [NOTICE](NOTICE)，许可证正文见 [LICENSE](LICENSE)。
 
 AI 翻译作品以 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans) 协议发布。

@@ -1,0 +1,44 @@
+MCTTK (矿译通) — Minecraft news auto-scraping, AI translation and publishing toolchain
+Copyright (C) 2026 Jiu_book_ and contributors
+SPDX-License-Identifier: GPL-3.0-or-later
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+The full license text is in the LICENSE file at the root of this repository.
+
+--------------------------------------------------------------------------------
+中文参考译文 / Chinese reference translation
+
+本译文仅供阅读参考，不构成法律文本；如与上方英文原文有歧义，以英文原文为准。
+This translation is provided for reference only; the English text above prevails.
+
+矿译通（MCTTK）—— Minecraft 新闻自动爬取、AI 翻译与发布工具链
+版权所有 (C) 2026 Jiu_book_ 及贡献者
+许可证标识（SPDX）：GPL-3.0-or-later
+
+本程序是自由软件：你可以依据自由软件基金会发布的 GNU 通用公共许可证
+（第 3 版，或由你选择的任何更新版本）的条款，再分发和/或修改本程序。
+
+本程序的发布是希望它有用，但不提供任何担保，甚至不提供适销性或
+特定用途适用性的默示担保。详见 GNU 通用公共许可证。
+
+你应当随本程序收到 GNU 通用公共许可证的副本；如果没有，请参见
+<https://www.gnu.org/licenses/>。
+
+许可证正文见仓库根目录的 LICENSE 文件。
+
+--------------------------------------------------------------------------------
+AI 翻译作品的授权（CC BY-SA 4.0）见 README.md 的「许可证」章节。
+Licensing of AI-translated works (CC BY-SA 4.0) is described in the
+"许可证" section of README.md.

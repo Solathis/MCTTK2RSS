@@ -28,6 +28,7 @@ main.py — MCTTK 新闻自动爬取 + 翻译 + 转换 + 发布 编排器
 
 import argparse
 import glob
+import hashlib
 import io
 import json
 import os
@@ -54,6 +55,7 @@ from scraper import (
     get_java_news_from_manifest,
     get_latest_news_list,
     load_config,
+    load_glossary,
     process_article,
     process_feedback_news,
     save_article_json,
@@ -1145,6 +1147,44 @@ def _log_config_summary(config: dict, mode: str, save_dir: str, state_file: str)
     log_info("[配置] 日志文件: %s", current_log_path() or "-")
 
 
+def _sha256_short(path: str, length: int = 8) -> str | None:
+    """文件 sha256 十六进制前 length 位；文件不存在返回 None。"""
+    if not os.path.isfile(path):
+        return None
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()[:length]
+
+
+def _log_runtime_selfcheck():
+    """启动自检：把「当前加载的词表规模 + 各运行模块 sha256 简写」写进日志。
+
+    目标是让「容器里实际跑的是哪份代码/词表」一眼可见：部署落后时，词表条数
+    和模块哈希都会和最新提交对不上，翻日志即可定位，不用再逐文件比对。
+    """
+    try:
+        glossary = load_glossary()
+    except Exception as e:  # noqa: BLE001 - 自检只写日志，词表坏了不能挡住整轮启动
+        log_warning("[自检] 词表加载失败: %s", e)
+    else:
+        hard = len(glossary.get("terms") or {})
+        soft = len(glossary.get("soft") or {})
+        strict = len(glossary.get("soft_strict") or {})
+        log_info("[自检] 词表: 共 %d 条（强制 %d / 提示 %d / 严格 %d）",
+                 hard + soft + strict, hard, soft, strict)
+
+    hashes = []
+    for pattern in (os.path.join(PROJECT_DIR, "*.py"),
+                    os.path.join(PROJECT_DIR, "bili", "*.py"),
+                    os.path.join(PROJECT_DIR, "tools", "*.py")):
+        for path in sorted(glob.glob(pattern)):
+            rel = os.path.relpath(path, PROJECT_DIR)
+            hashes.append(f"{rel}={_sha256_short(path) or '缺失'}")
+    log_info("[自检] 代码: %s", " ".join(hashes))
+
+
 def _bili_config_summary(config: dict) -> str:
     """专栏配置的一句话摘要（只说 cookie 有没有，绝不打印值）。"""
     bili_cfg = config.get("bilibili") or {}
@@ -1219,6 +1259,7 @@ def main():
     save_dir = config["output"]["save_dir"]
     state_file = os.path.join(save_dir, ".state.json")
     _log_config_summary(config, mode, save_dir, state_file)
+    _log_runtime_selfcheck()
 
     # 检查必要的 API 配置（非 post-only 模式需要）
     if not args.post_only:

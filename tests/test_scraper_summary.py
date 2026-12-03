@@ -104,6 +104,25 @@ class TestApiSummary:
 
         assert out == "很长的摘要" * 10
 
+    def test_injects_glossary_terms_into_prompt(self, api):
+        """正文漏译的英文术语会原样留在摘要输入里，摘要也要像正文一样注入术语对照。"""
+        glossary = {"terms": {"Deep Freeze": "至深寒意"}}
+        summarize_translated(
+            _blocks("Deep Freeze 的第三个预发布版来了"), config=_cfg(), glossary=glossary
+        )
+
+        system_prompt = api.calls[0]["system_prompt"]
+        assert "Deep Freeze" in system_prompt
+        assert "至深寒意" in system_prompt
+
+    def test_no_glossary_match_adds_no_prompt(self, api):
+        """摘要输入里没有英文术语时，别往提示词里塞空对照。"""
+        glossary = {"terms": {"Deep Freeze": "至深寒意"}}
+        summarize_translated(_blocks("纯中文正文"), config=_cfg(), glossary=glossary)
+
+        system_prompt = api.calls[0]["system_prompt"]
+        assert "专业术语对照" not in system_prompt
+
 
 class TestFallbacks:
     def test_api_failure_falls_back_to_body(self, api):

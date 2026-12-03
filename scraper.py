@@ -2533,7 +2533,7 @@ def _local_summary(blocks: list, limit: int) -> str:
     return _clip_summary(text, limit)
 
 
-def summarize_translated(blocks: list, title: str = "", config=None) -> str:
+def summarize_translated(blocks: list, title: str = "", config=None, glossary=None) -> str:
     """把整篇译文压成一句摘要（写进 JSON 的 translated_summary）。
 
     为什么在翻译阶段做：摘要要出现在正文最前面，而 Python 侧的转换器不联网，
@@ -2541,8 +2541,12 @@ def summarize_translated(blocks: list, title: str = "", config=None) -> str:
     更新日志的第一段经常是「挖矿愉快！」这类寒暄，本地截取拼不出"这篇讲了什么"。
     API 不可用、返回为空或关了 summary.enabled 时退回本地截取——摘要粗糙可以接受，
     开头空着不行。
+
+    正文若漏译了英文术语（如 Deep Freeze），它会原样留在摘要输入里；这里像正文
+    一样对摘要输入做术语注入，让摘要也落到官方译名上。
     """
     cfg = config or _get_cfg()
+    gls = glossary if glossary is not None else _get_glossary()
     if not (cfg.get("bilibili") or {}).get("enabled"):
         # 摘要只服务 B站专栏：专栏没开就别为每篇文章白花一次 API 调用
         log_debug("[摘要] B站 专栏未启用，跳过摘要")
@@ -2574,6 +2578,10 @@ def summarize_translated(blocks: list, title: str = "", config=None) -> str:
     else:
         system_prompt += f"\n输出长度参考：{limit} 个字符左右（不是硬限制）。"
     user_content = f"标题：{title}\n\n正文：\n{excerpt}" if title else f"正文：\n{excerpt}"
+    # 摘要输入取自译文块，正文漏译的英文术语会跟着进来；按输入做术语注入，
+    # 只补实际出现的英文，纯中文的 excerpt 不会命中、也就不会多塞对照
+    if gls:
+        system_prompt = system_prompt + build_glossary_prompt_for(user_content, gls, label="摘要")
 
     started = time.monotonic()
     try:

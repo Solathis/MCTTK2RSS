@@ -1148,21 +1148,29 @@ def _log_config_summary(config: dict, mode: str, save_dir: str, state_file: str)
 
 
 def _sha256_short(path: str, length: int = 8) -> str | None:
-    """文件 sha256 十六进制前 length 位；文件不存在返回 None。"""
+    """文件 sha256 十六进制前 length 位；文件不存在或读不到时返回 None。
+
+    自检只是写日志，文件在 isfile 之后消失、或没有读权限，都不能让启动中断，
+    所以打开/读取阶段的 OSError 一律吞掉、跳过该文件的哈希。
+    """
     if not os.path.isfile(path):
         return None
     digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            digest.update(chunk)
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
     return digest.hexdigest()[:length]
 
 
 def _log_runtime_selfcheck():
-    """启动自检：把「当前加载的词表规模 + 各运行模块 sha256 简写」写进日志。
+    """启动自检：把「当前加载的词表规模与内容哈希 + 各运行模块 sha256 简写」写进日志。
 
-    目标是让「容器里实际跑的是哪份代码/词表」一眼可见：部署落后时，词表条数
-    和模块哈希都会和最新提交对不上，翻日志即可定位，不用再逐文件比对。
+    目标是让「容器里实际跑的是哪份代码/词表」一眼可见：部署落后时，词表条数、
+    词表内容哈希和模块哈希都会和最新提交对不上，翻日志即可定位，不用再逐文件比对。
+    词表内容哈希补齐了「只比条数」的盲区——译名改了但条数不变时，条数对不上是看不出来的。
     """
     try:
         glossary = load_glossary()
@@ -1174,6 +1182,11 @@ def _log_runtime_selfcheck():
         strict = len(glossary.get("soft_strict") or {})
         log_info("[自检] 词表: 共 %d 条（强制 %d / 提示 %d / 严格 %d）",
                  hard + soft + strict, hard, soft, strict)
+        # 词表内容哈希：按排序键序列化后再取简写，保证同一份词表永远同一结果
+        glossary_hash = hashlib.sha256(
+            json.dumps(glossary, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()[:8]
+        log_info("[自检] 词表 sha256: %s", glossary_hash)
 
     hashes = []
     for pattern in (os.path.join(PROJECT_DIR, "*.py"),

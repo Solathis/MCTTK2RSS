@@ -226,7 +226,7 @@ class TestRunPostBili:
         item = _write_article(save_dir, "news_a", with_html=False)
         created = []
 
-        def fake_convert(json_path, output_prefix=None, modules_config=None):
+        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None):
             path = output_prefix + ".html"
             with open(path, "w", encoding="utf-8") as f:
                 f.write("<p>现场生成</p>")
@@ -246,7 +246,7 @@ class TestRunPostBili:
         item = _write_article(save_dir, "news_a")
         created = []
 
-        def fake_convert(json_path, output_prefix=None, modules_config=None):
+        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None):
             path = output_prefix + ".html"
             with open(path, "w", encoding="utf-8") as f:
                 f.write("<p>新正文</p>")
@@ -307,7 +307,7 @@ class TestRunPostBili:
         item = _write_article(save_dir, "news_a", with_html=False, with_opus=False)
         created = []
 
-        def fake_convert(json_path, output_prefix=None, modules_config=None):
+        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None):
             path = output_prefix + ".opus.json"
             with open(path, "w", encoding="utf-8") as f:
                 json.dump({"paragraphs": []}, f)
@@ -321,6 +321,50 @@ class TestRunPostBili:
         assert result["success"] == 1
         assert created == [str(save_dir / "news_a.opus.json")]
         assert FakeBiliPoster.instances[0].html_paths[0].endswith("news_a.opus.json")
+
+    def test_oversized_artifact_is_regenerated(self, save_dir, monkeypatch):
+        """老产物字数超过上限（旧版本 / 旧规则生成）要重渲，否则投出去会被 B站 拒稿。"""
+        item = _write_article(save_dir, "news_a", with_opus=True)
+        (save_dir / "news_a.opus.json").write_text(json.dumps({"paragraphs": [{
+            "para_type": 1, "format": {"indent": {}},
+            "text": {"nodes": [{"node_type": 1, "word": {"words": "长" * 200}}]},
+        }]}, ensure_ascii=False), encoding="utf-8")
+        # 产物比 JSON 新：只有「超限」这一条能触发重渲
+        old = (save_dir / "news_a.json").stat().st_mtime - 60
+        os.utime(save_dir / "news_a.json", (old, old))
+        created = []
+
+        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None):
+            created.append(max_body_chars)
+            return output_prefix + ".opus.json"
+
+        monkeypatch.setattr(main, "convert_bili_opus_file", fake_convert)
+
+        result = main.run_post_bili(
+            [item], _make_config(save_dir, renderer="opus", max_body_chars=50)
+        )
+
+        assert result["success"] == 1
+        assert created == [50]
+
+    def test_oversized_artifact_reused_when_limit_disabled(self, save_dir, monkeypatch):
+        """max_body_chars = 0 表示不限，老产物照样直接用（不白跑一次转换）。"""
+        item = _write_article(save_dir, "news_a", with_opus=True)
+        (save_dir / "news_a.opus.json").write_text(json.dumps({"paragraphs": [{
+            "para_type": 1, "format": {"indent": {}},
+            "text": {"nodes": [{"node_type": 1, "word": {"words": "长" * 200}}]},
+        }]}, ensure_ascii=False), encoding="utf-8")
+        old = (save_dir / "news_a.json").stat().st_mtime - 60
+        os.utime(save_dir / "news_a.json", (old, old))
+        called = []
+        monkeypatch.setattr(main, "convert_bili_opus_file", lambda *a, **k: called.append(1))
+
+        result = main.run_post_bili(
+            [item], _make_config(save_dir, renderer="opus", max_body_chars=0)
+        )
+
+        assert result["success"] == 1
+        assert called == []
 
     def test_renderer_defaults_to_html(self):
         assert main._bili_renderer({"bilibili": {"renderer": "weird"}}) == "html"

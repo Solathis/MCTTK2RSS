@@ -20,7 +20,7 @@
 
 import re
 
-from bili import degrade_link, is_signature_link
+from bili import LINK_KEEP_BOTH, LINK_KEEP_LABEL, LINK_KEEP_URL, degrade_link, is_signature_link
 from utils import rewrite_md_links
 
 # ── 段落类型 ─────────────────────────────────────────
@@ -76,12 +76,14 @@ def _link_node(show_text: str, url: str, *, bold: bool, font_level: str) -> dict
     return {"node_type": NODE_LINK, "link": link}
 
 
-def _stash_links(text: str) -> tuple[str, list[tuple[str, str]]]:
+def _stash_links(text: str, *, keep: str = LINK_KEEP_BOTH) -> tuple[str, list[tuple[str, str]]]:
     """把「要保留超链接」的 Markdown 链接换成占位符，返回（占位文本, [(文字, URL)]）。
 
-    只留两类：http(s) 且是署名地址。其余 http(s) 外链降级成 `文字（URL）`——地址留在
-    正文里可复制，但不产生 link 节点（B站 图文里点外链会跳到「离开 B站」拦截页）。
-    非 http 的写法（如模块模板里的 `[标题](地址)`）本来就不是真地址，只留文字。
+    只留两类：http(s) 且是署名地址。其余 http(s) 外链降级成纯文本——地址留在正文里
+    可复制，但不产生 link 节点（B站 图文里点外链会跳到「离开 B站」拦截页）。`keep`
+    决定降级后留文字还是留地址：模块模板两边都留，双语正文按语种各留一半（见
+    `inline_nodes`）。非 http 的写法（如模块模板里的 `[标题](地址)`）本来就不是真
+    地址，只留文字。
     """
     links: list[tuple[str, str]] = []
 
@@ -89,7 +91,7 @@ def _stash_links(text: str) -> tuple[str, list[tuple[str, str]]]:
         if not url.lower().startswith(("http://", "https://")):
             return label
         if not is_signature_link(url):
-            return degrade_link(label, url)
+            return degrade_link(label, url, keep=keep)
         links.append((label, url))
         return f"\x00L{len(links) - 1}\x00"
 
@@ -109,30 +111,46 @@ def _nodes_from(stashed: str, links: list[tuple[str, str]], *, bold: bool,
     return nodes
 
 
-def inline_nodes(text: str, *, bold: bool = False, muted: bool = False) -> list[dict]:
+def inline_nodes(text: str, *, bold: bool = False, muted: bool = False,
+                 keep: str | None = None) -> list[dict]:
     """正文 / 元信息文字 → 节点：只认 Markdown 链接，不解析粗体与图片。
 
     与 HTML 渲染器的行内规则保持一致（``**`` 在正文里就是字面量），这样两套产物
     在同一篇文章上只有「段落 vs 标签」的差别。`muted` 用来把原文对照刷成灰色。
+    `keep` 缺省按语种给：原文（muted）留地址、译文留显示文字——双语正文里同一个
+    地址因此只出现一次，省下来的字数留给 B站 的正文上限（见 `bili.MAX_BODY_CHARS`）。
     """
     if not text:
         return []
-    stashed, links = _stash_links(text)
+    if keep is None:
+        keep = LINK_KEEP_URL if muted else LINK_KEEP_LABEL
+    stashed, links = _stash_links(text, keep=keep)
     return _nodes_from(
         stashed, links, bold=bold, font_size=BODY_FONT_SIZE,
         font_level=BODY_FONT_LEVEL, color=ORIGINAL_COLOR if muted else "",
     )
 
 
-def heading_nodes(text: str, *, muted: bool = False) -> list[dict]:
+def heading_nodes(text: str, *, muted: bool = False, keep: str | None = None) -> list[dict]:
     """标题 → 节点：字号 / 字重按实测的标题规格填。"""
     if not text:
         return []
-    stashed, links = _stash_links(text)
+    if keep is None:
+        keep = LINK_KEEP_URL if muted else LINK_KEEP_LABEL
+    stashed, links = _stash_links(text, keep=keep)
     return _nodes_from(
         stashed, links, bold=False, font_size=HEADING_FONT_SIZE,
         font_level=HEADING_FONT_LEVEL, color=ORIGINAL_COLOR if muted else "",
     )
+
+
+def _body_keep(translated: str) -> str:
+    """正文的链接降级口径：译文留显示文字、原文留地址。
+
+    没有译文时正文就是英文原文（只是不该刷灰），按原文处理——留地址，免得英文段落
+    里只剩一个读者看不懂的链接文字。
+    """
+    return LINK_KEEP_LABEL if translated else LINK_KEEP_URL
 
 
 def markdown_nodes(text: str, *, bold: bool = False) -> list[dict]:
@@ -223,22 +241,27 @@ class OpusDocument:
         self.paragraphs.append(paragraph)
 
     def text(self, text: str, *, bold: bool = False, markdown: bool = False,
-             muted: bool = False) -> None:
-        """普通段落。`muted=True` 用于原文（例如标题下的英文原标题）刷灰。"""
+             muted: bool = False, keep: str | None = None) -> None:
+        """普通段落。`muted=True` 用于原文（例如标题下的英文原标题）刷灰。
+
+        `keep` 决定非署名链接降级后留文字还是留地址，缺省按 `muted` 推断；只有「正文
+        其实是英文原文、但不该刷灰」（整块没译文）时才需要显式传。
+        """
         nodes = (markdown_nodes(text, bold=bold) if markdown
-                 else inline_nodes(text, bold=bold, muted=muted))
+                 else inline_nodes(text, bold=bold, muted=muted, keep=keep))
         if nodes:
             self.add(text_paragraph(nodes))
 
-    def heading(self, text: str) -> None:
-        nodes = heading_nodes(text)
+    def heading(self, text: str, *, keep: str | None = None) -> None:
+        nodes = heading_nodes(text, keep=keep)
         if nodes:
             self.add(heading_paragraph(nodes))
 
     def quote(self, text: str, *, group: str | None = None, markdown: bool = False,
-              muted: bool = False) -> None:
+              muted: bool = False, keep: str | None = None) -> None:
         """引用段。`muted=True` 用来放原文对照（刷成灰色）。"""
-        nodes = markdown_nodes(text) if markdown else inline_nodes(text, muted=muted)
+        nodes = (markdown_nodes(text) if markdown
+                 else inline_nodes(text, muted=muted, keep=keep))
         if nodes:
             self.add(quote_paragraph(nodes, group or self.new_group("blockquote")))
 
@@ -252,10 +275,10 @@ class OpusDocument:
             self.quote(line, group=group, markdown=markdown)
 
     def list_item(self, text: str, group: str, *, level: int = 1, markdown: bool = False,
-                  original: str = "") -> None:
+                  original: str = "", keep: str | None = None) -> None:
         """列表项。列表项在段模型里只能是一段文字，所以原文另起一行、刷成灰色放同一段里
         （插引用段会把列表劈成两截）。"""
-        nodes = markdown_nodes(text) if markdown else inline_nodes(text)
+        nodes = markdown_nodes(text) if markdown else inline_nodes(text, keep=keep)
         if nodes and original and original != text:
             nodes = nodes + [_text_node(
                 "\n", bold=False, font_size=BODY_FONT_SIZE, font_level=BODY_FONT_LEVEL,
@@ -343,34 +366,38 @@ class BiliOpusRenderer:
         )
 
     @staticmethod
-    def _split_dual(block) -> tuple[str, str]:
-        """返回（主体文字, 需要另起引用框的原文）；没有译文时不重复原文。"""
+    def _split_dual(block) -> tuple[str, str, str]:
+        """返回（主体文字, 需要另起引用框的原文, 译文）；没有译文时不重复原文。
+
+        第三个值是译文，调用方用它决定链接降级口径（译文留文字、原文留地址，
+        见 `_body_keep`）。
+        """
         translated, source = BiliOpusRenderer._texts(block)
         main = translated or source
-        return main, (source if translated and source and source != translated else '')
+        return main, (source if translated and source and source != translated else ''), translated
 
     def _render_para(self, block, doc: OpusDocument) -> None:
-        main, source = self._split_dual(block)
-        doc.text(main)
+        main, source, translated = self._split_dual(block)
+        doc.text(main, keep=_body_keep(translated))
         if source:
             doc.quote(source, muted=True)
 
     def _render_heading(self, block, doc: OpusDocument) -> None:
-        main, source = self._split_dual(block)
+        main, source, translated = self._split_dual(block)
         if not main:
             return
         if (block.get('type') or '').lower() in ('h1', 'h2'):
-            doc.heading(main)
+            doc.heading(main, keep=_body_keep(translated))
         else:
-            doc.text(main, bold=True)
+            doc.text(main, bold=True, keep=_body_keep(translated))
         if source:
             doc.quote(source, muted=True)
 
     def _render_quote(self, block, doc: OpusDocument) -> None:
-        main, source = self._split_dual(block)
+        main, source, translated = self._split_dual(block)
         if not main:
             return
-        doc.quote(main)
+        doc.quote(main, keep=_body_keep(translated))
         if source:
             doc.quote(source, muted=True)
 
@@ -393,7 +420,7 @@ class BiliOpusRenderer:
             translated, source = self._texts(item)
             doc.list_item(
                 translated or source, group, level=level,
-                original=source if translated else '',
+                original=source if translated else '', keep=_body_keep(translated),
             )
 
 
@@ -456,3 +483,26 @@ def markdown_to_paragraphs(md: str, doc: OpusDocument | None = None) -> list[dic
     flush_items()
     flush_paragraph()
     return doc.paragraphs
+
+
+# ── 正文字数（B站 有 100000 字上限）──────────────────
+
+def _paragraph_text(paragraph: dict) -> str:
+    """段落里的全部可见文字（链接取显示文字）。图片段没有文字，返回空串。"""
+    parts: list[str] = []
+    for node in (paragraph.get("text") or {}).get("nodes") or []:
+        link = node.get("link") or {}
+        if link:
+            parts.append(link.get("show_text") or "")
+        else:
+            parts.append((node.get("word") or {}).get("words") or "")
+    return "".join(parts)
+
+
+def opus_char_count(paragraphs: list[dict]) -> int:
+    """估算专栏段模型正文有多少字：段落文字 + 段间换行各算 1 个字。
+
+    只用来判断「是否超过 bilibili.max_body_chars」：宁多算不少算——多算只会多丢一段
+    英文原文，少算则整篇被 B站 拒绝（编辑器硬上限 100000，见 `bili.MAX_BODY_CHARS`）。
+    """
+    return sum(len(text) + 1 for text in map(_paragraph_text, paragraphs) if text)

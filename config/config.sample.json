@@ -198,6 +198,7 @@
     "title_suffix": " [AI翻译]",
     "max_title_chars": 80,
     "summary_max_chars": 100,
+    "max_body_chars": 100000,
     "attach_cover": true,
     "rehost_images": true,
     "max_inline_images": 20,

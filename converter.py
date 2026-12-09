@@ -18,12 +18,13 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from bili import is_signature_link
-from bili.html import BiliHTMLRenderer, escape_html, markdown_to_html
-from bili.opus import BiliOpusRenderer, OpusDocument, markdown_to_paragraphs
+from bili import MAX_BODY_CHARS, is_signature_link
+from bili.html import BiliHTMLRenderer, escape_html, html_char_count, markdown_to_html
+from bili.opus import BiliOpusRenderer, OpusDocument, markdown_to_paragraphs, opus_char_count
 from log_setup import log_debug, log_error, log_info, log_warning, setup_logging
 from utils import CONFIG_DIR, MODULE_TYPE_MAP, rewrite_md_links
 
@@ -314,6 +315,83 @@ def _bbcode_to_opus(bbcode: str, doc: OpusDocument) -> None:
     markdown_to_paragraphs(_bbcode_to_markdown(_strip_hidden_bbcode(bbcode)), doc)
 
 
+# ── 正文长度（B站 专栏有 100000 字上限）──────────────
+
+# 这些块的 source_text 不是「英文原文对照」：代码块它就是正文本身，图片块没有文字。
+_NO_ORIGINAL_BLOCK_TYPES = ('pre', 'code', 'img')
+
+
+def _original_block_indexes(blocks: list[dict]) -> list[int]:
+    """正文里带英文原文对照的块下标（按出现顺序）。"""
+    indexes = []
+    for index, block in enumerate(blocks):
+        if (block.get('type') or 'p').lower() in _NO_ORIGINAL_BLOCK_TYPES:
+            continue
+        translated = (block.get('translated_text') or '').strip()
+        source = (block.get('source_text') or '').strip()
+        if translated and source and translated != source:
+            indexes.append(index)
+    return indexes
+
+
+def _blocks_dropping_originals(blocks: list[dict], dropped: set[int]) -> list[dict]:
+    """把指定块的原文清空（只复制受影响的 dict，其余原样复用）。"""
+    return [
+        dict(block, source_text='') if index in dropped else block
+        for index, block in enumerate(blocks)
+    ]
+
+
+def _fit_body_limit[Body](build: Callable[[list[dict]], Body], count: Callable[[Body], int],
+                          blocks: list[dict], limit: int | None) -> tuple[Body, int]:
+    """正文超过专栏字数上限时，从文末开始整块丢英文原文，直到压回上限以内。
+
+    为什么整块丢：末尾读者看到的要么是完整的双语对照，要么只剩译文；不能在一段中间
+    截断，否则最后那段英文会变成半句话。丢的顺序是从下往上——开头几段最有用（摘要
+    预览、标题下的正文），末尾的长更新清单最不值。
+    `build(blocks)` 重建产物、`count(产物)` 数字数都由调用方给：HTML 与段模型的字数
+    口径不同（见 `bili.html.html_char_count` / `bili.opus.opus_char_count`）。
+
+    返回（产物, 丢掉的原文块数）。整篇只剩译文仍然超限时按「能丢的都丢」处理并告警，
+    不再截断译文——该做的是精简文章，不是让程序把中文也砍掉。
+    """
+    artifact = build(blocks)
+    if not limit or limit <= 0:
+        return artifact, 0
+    if count(artifact) <= limit:
+        return artifact, 0
+
+    originals = _original_block_indexes(blocks)
+    if not originals:
+        log_warning("[转换] 专栏正文 %d 字超过上限 %d，但正文没有英文原文可丢",
+                    count(artifact), limit)
+        return artifact, 0
+
+    artifact = build(_blocks_dropping_originals(blocks, set(originals)))
+    if count(artifact) > limit:
+        log_warning("[转换] 专栏正文丢掉全部 %d 段英文原文后仍有 %d 字，超过上限 %d；"
+                    "投稿大概率被拒绝，请精简文章",
+                    len(originals), count(artifact), limit)
+        return artifact, len(originals)
+
+    # 二分「从前往后还能保留几段原文」：字数随保留段数单调增加，全丢已知满足，
+    # 一段不丢已知不满足，所以答案落在 [0, len-1]。
+    low, high = 0, len(originals) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        candidate = build(_blocks_dropping_originals(blocks, set(originals[middle:])))
+        if count(candidate) <= limit:
+            low = middle
+        else:
+            high = middle - 1
+
+    artifact = build(_blocks_dropping_originals(blocks, set(originals[low:])))
+    dropped = len(originals) - low
+    log_info("[转换] 专栏正文超过 %d 字上限，从文末丢弃 %d/%d 段英文原文，压到 %d 字",
+             limit, dropped, len(originals), count(artifact))
+    return artifact, dropped
+
+
 def _bili_lead_summary(json_data: dict) -> str:
     """专栏开头那句话摘要的纯文本，没有 translated_summary 时返回空串。
 
@@ -553,8 +631,12 @@ def _detect_article_type(title: str) -> str:
 # ── 主转换器 ─────────────────────────────────────────
 
 class J2MMConverter:
-    def __init__(self, modules_config: dict | None = None):
+    def __init__(self, modules_config: dict | None = None, bili_max_body_chars: int | None = None):
         self.modules_config = modules_config or {'default_modules': [], 'custom_modules': []}
+        # 专栏正文字数上限（0 或负数 = 不限）。两套专栏产物都按它裁剪，默认取 B站 的硬上限。
+        self.bili_max_body_chars = (
+            MAX_BODY_CHARS if bili_max_body_chars is None else int(bili_max_body_chars)
+        )
         self._bb = BBCodeRenderer()
         self._md = MarkdownRenderer()
         self._bili = BiliHTMLRenderer()
@@ -656,11 +738,20 @@ class J2MMConverter:
 
         结构与 BBCode/Markdown 对齐：模块 → 标题 → 元信息引用块 → 正文 → 模块。
         模块按 platform 过滤：只取 shared（all）与 bilibili 专用的，MCBBS 版面的
-        表格/彩色模板不会漏到专栏里。
+        表格/彩色模板不会漏到专栏里。正文超过字数上限时从文末整块丢英文原文
+        （见 `_fit_body_limit`）。
         """
         blocks = json_data.get('blocks', [])
-        parts = []
         article_type = _detect_article_type(json_data.get('title', ''))
+        content, _ = _fit_body_limit(
+            lambda render_blocks: self._build_bili_html(json_data, article_type, render_blocks),
+            html_char_count, blocks, self.bili_max_body_chars,
+        )
+        return content
+
+    def _build_bili_html(self, json_data: dict, article_type: str, blocks: list[dict]) -> str:
+        """按给定 blocks 拼一整篇专栏 HTML（裁剪时会被反复调用，必须无副作用）。"""
+        parts = []
 
         lead = _bili_lead_summary(json_data)
         if lead:
@@ -707,10 +798,18 @@ class J2MMConverter:
 
         结构与 convert_to_bili_html 逐段对齐：模块 → 标题 → 元信息引用框 → 正文 → 模块，
         模块同样按 platform 过滤。两套渲染器只有段落边界必须一致，元素怎么写成标签 /
-        怎么写成段落各管各的。
+        怎么写成段落各管各的。正文超过字数上限时从文末整块丢英文原文（见 `_fit_body_limit`）。
         """
         blocks = json_data.get('blocks', [])
         article_type = _detect_article_type(json_data.get('title', ''))
+        paragraphs, _ = _fit_body_limit(
+            lambda render_blocks: self._build_bili_opus(json_data, article_type, render_blocks),
+            opus_char_count, blocks, self.bili_max_body_chars,
+        )
+        return paragraphs
+
+    def _build_bili_opus(self, json_data: dict, article_type: str, blocks: list[dict]) -> list[dict]:
+        """按给定 blocks 拼一整篇专栏段落（裁剪时会被反复调用，必须无副作用）。"""
         doc = OpusDocument()
 
         lead = _bili_lead_summary(json_data)
@@ -818,12 +917,15 @@ def convert_json_file(json_path: str, output_prefix: str = None, modules_config:
     return bbcode_path, md_path
 
 
-def convert_bili_html_file(json_path: str, output_prefix: str = None, modules_config: dict = None) -> str:
+def convert_bili_html_file(json_path: str, output_prefix: str = None, modules_config: dict = None,
+                           max_body_chars: int | None = None) -> str:
     """
     将单个 JSON 文件转换为 B站专栏 HTML (.html)
 
     与 convert_json_file 分开而不是合并成多返回值：后者的 (bbcode_path, md_path)
     会被 main 解包后继续往下传，改签名会波及调用方与测试，收益不足以抵消风险。
+
+    `max_body_chars` 缺省用 B站 的硬上限（`bili.MAX_BODY_CHARS`），超限时丢英文原文。
 
     Returns:
         html_path
@@ -831,7 +933,7 @@ def convert_bili_html_file(json_path: str, output_prefix: str = None, modules_co
     with open(json_path, encoding='utf-8') as f:
         data = json.load(f)
 
-    conv = J2MMConverter(modules_config)
+    conv = J2MMConverter(modules_config, max_body_chars)
     stem = output_prefix or Path(json_path).stem
     content = conv.convert_to_bili_html(data)
     html_path = f'{stem}.html'
@@ -841,12 +943,14 @@ def convert_bili_html_file(json_path: str, output_prefix: str = None, modules_co
     return html_path
 
 
-def convert_bili_opus_file(json_path: str, output_prefix: str = None, modules_config: dict = None) -> str:
+def convert_bili_opus_file(json_path: str, output_prefix: str = None, modules_config: dict = None,
+                           max_body_chars: int | None = None) -> str:
     """
     将单个 JSON 文件转换为 eva3 段落产物 (.opus.json)
 
     产物是派生物，结构固定为 {"paragraphs": [...]}，发帖阶段直接塞进 opus.content。
     与 .html 分开两个文件而不是二选一覆盖：两种 renderer 切换时不必重跑转换。
+    `max_body_chars` 缺省用 B站 的硬上限（`bili.MAX_BODY_CHARS`），超限时丢英文原文。
 
     Returns:
         opus_path
@@ -854,7 +958,7 @@ def convert_bili_opus_file(json_path: str, output_prefix: str = None, modules_co
     with open(json_path, encoding='utf-8') as f:
         data = json.load(f)
 
-    conv = J2MMConverter(modules_config)
+    conv = J2MMConverter(modules_config, max_body_chars)
     stem = output_prefix or Path(json_path).stem
     paragraphs = conv.convert_to_bili_opus(data)
     opus_path = f'{stem}.opus.json'

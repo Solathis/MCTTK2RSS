@@ -220,6 +220,8 @@ DEFAULT_CONFIG = {
         "title_suffix": " [AI翻译]",
         "max_title_chars": 80,
         "summary_max_chars": 100,
+        # 专栏正文字数上限（0 = 不限）；超限时转换器从文末整块丢英文原文
+        "max_body_chars": 100_000,
         "attach_cover": True,
         "rehost_images": True,
         "max_inline_images": 20,

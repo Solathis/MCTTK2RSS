@@ -209,6 +209,9 @@ class TestConfigStructure:
             assert bili["submit"] in ("draft", "publish"), f"submit 只能是 draft/publish: {bili['submit']}"
         if "max_title_chars" in bili:
             assert isinstance(bili["max_title_chars"], int) and bili["max_title_chars"] > 0
+        if "max_body_chars" in bili:
+            # 0 = 不限；负数没有意义
+            assert isinstance(bili["max_body_chars"], int) and bili["max_body_chars"] >= 0
 
     def test_bilibili_defaults_match_poster_module(self):
         """配置模板与 DEFAULT_CONFIG 里的 bilibili 键必须与 bili.poster 默认值一致。

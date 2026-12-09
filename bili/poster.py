@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 import requests
 import urllib3
 
+from bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS
 from bili.wbi import image_keys, sign_params
 from log_setup import log_debug, log_info, log_warning
 from utils import PROJECT_ROOT, http_verify
@@ -123,6 +124,12 @@ DEFAULT_BILI_CONFIG = {
     "title_suffix": " [AI翻译]",
     "max_title_chars": 80,
     "summary_max_chars": 100,
+    # 专栏正文字数上限（B站 编辑器硬上限 100000，0 = 不限）。由转换器消费：
+    # 超限时从文末整块丢英文原文，见 converter._fit_body_limit。放在这里只是让默认值集中一处。
+    "max_body_chars": MAX_BODY_CHARS,
+    # 免裁小节：这些标题（原文或译文包含即命中）之后的英文原文不参与裁剪，否则落款小节
+    # 的下载 / 漏洞追踪器 / 反馈地址会跟着丢（地址只留在英文原文副本上）。空列表 = 全部可裁。
+    "keep_bilingual_headings": list(KEEP_BILINGUAL_HEADINGS),
     "attach_cover": True,
     "rehost_images": True,
     "max_inline_images": 20,

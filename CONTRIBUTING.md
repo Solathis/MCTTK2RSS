@@ -344,9 +344,20 @@ python converter.py news.json --markdown-only
 （同一篇的引用块、列表、双语降级位置完全相同，只有承载格式不同）。
 
 **超链接策略**：只保留项目署名 `github.com/jiubook/MCTTK`，其余外链一律降级成纯文本
-`文字（URL）`（地址留在正文里可复制，文字就是地址时只留一次）。原因是 B站 图文里点外链
-先进「离开 B站」的拦截页（实测），正文十几个外链等于十几个提示页。策略写在
-`bili/__init__.py` 的 `SIGNATURE_HOST` / `SIGNATURE_PATH` 与 `degrade_link()`，两套渲染器共用。
+（地址留在正文里可复制，文字就是地址时只留一次）。降级后留哪一半由 `bili/__init__.py` 的
+三个 `LINK_KEEP_*` 决定：模块模板里一个地址只出现一次，留 `文字（URL）`；双语正文里同一个
+地址译文、原文各出现一次，译文留文字、原文留地址。原因是 B站 图文里点外链先进「离开 B站」
+的拦截页（实测），正文十几个外链等于十几个提示页。策略写在 `bili/__init__.py` 的
+`SIGNATURE_HOST` / `SIGNATURE_PATH` 与 `degrade_link()`，两套渲染器共用。
+
+**正文字数上限**：B站 专栏正文最多 100000 字（`bilibili.max_body_chars`，`0` = 不限）。
+超限时 `converter._fit_body_limit()` 从**文末**开始**整块**丢英文原文——不截断译文、不在
+一段中间切、丢到刚好压回上限为止；只剩译文仍超限时按「能丢的都丢」产出并告警。字数口径由
+`bili/html.html_char_count()` 与 `bili/opus.opus_char_count()` 各自估算，两套产物的落盘
+产物都已经在限内（`main._ensure_bili_content` 发现老产物超限会重渲）。
+**免裁小节**（`bilibili.keep_bilingual_headings`）不参与裁剪：官方更新日志的落款小节
+（`Get the Release` / `Get the Snapshot` 等）里是服务器 jar、漏洞追踪器、反馈网站的地址，
+而地址只写在英文原文副本上（见上一段），从文末丢原文时正好先丢这一节。
 
 **原文刷灰**：段模型的原文对照（引用框、列表项第二行、英文原标题）用 `color` 写成
 `#c9ccd0` 的灰色（编辑器取色板里的 `--Ga3`），译文保持默认色；HTML 版没有颜色能力

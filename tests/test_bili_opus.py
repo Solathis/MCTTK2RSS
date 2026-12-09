@@ -78,11 +78,19 @@ class TestInlineNodes:
         assert "style" not in link
 
     def test_external_link_degrades_to_text(self):
-        """除署名外不留超链接：B站 图文里点外链会跳到「离开 B站」拦截页（实测），
-        但地址要留在正文里，读者至少能复制。"""
+        """除署名外不留超链接：B站 图文里点外链会跳到「离开 B站」拦截页（实测）。
+        降级后的纯文本只留显示文字——这是译文的位置，地址留给原文那一份（见
+        TestBilingualLinkPolicy），同一个地址就不用占两遍字数。"""
         nodes = inline_nodes("看 [这里](https://x.com/a)")
         assert [n["node_type"] for n in nodes] == [1]
-        assert "".join(n["word"]["words"] for n in nodes) == "看 这里（https://x.com/a）"
+        assert "".join(n["word"]["words"] for n in nodes) == "看 这里"
+
+    def test_original_link_keeps_url(self):
+        """原文（muted）位置反过来：留地址，读者要的是那个地址。"""
+        nodes = inline_nodes("See [here](https://x.com/a)", muted=True)
+        assert [n["node_type"] for n in nodes] == [1]
+        assert nodes[0]["word"]["words"] == "See https://x.com/a"
+        assert nodes[0]["word"]["color"] == ORIGINAL_COLOR
 
     def test_non_url_link_degrades_to_text(self):
         """模块模板里的 [标题](地址) 是占位写法，塞进段模型会被接口挡，退回纯文本。"""
@@ -313,6 +321,56 @@ class TestMutedOriginal:
         plain = BiliOpusRenderer().render([_block("p", "Hello", "你好")])
         muted = BiliOpusRenderer().render([_block("p", "Hello", "你好")])
         assert [_words(p) for p in plain] == [_words(p) for p in muted] == ["你好", "Hello"]
+
+
+class TestBilingualLinkPolicy:
+    """双语正文里同一个地址只出现一次：译文留显示文字、原文留地址。
+
+    背景：一篇 Java 正式版更新日志有 150k 字，`MCPE-244145（https://…）` 这种写法在
+    译文、原文各占一份，光重复的 URL 就把 B站 100000 字上限吃掉一大截。
+    """
+
+    def test_paragraph_keeps_one_copy_of_url(self):
+        paras = BiliOpusRenderer().render([
+            _block("p", "See [here](https://x.com/a)", "见 [这里](https://x.com/a)"),
+        ])
+        assert _words(paras[0]) == "见 这里"
+        assert _words(paras[1]) == "See https://x.com/a"
+
+    def test_heading_keeps_one_copy_of_url(self):
+        paras = BiliOpusRenderer().render([
+            _block("h2", "[Patch notes](https://x.com/a)", "[更新日志](https://x.com/a)"),
+        ])
+        assert _words(paras[0]) == "更新日志"
+        assert _words(paras[1]) == "https://x.com/a"
+
+    def test_quote_keeps_one_copy_of_url(self):
+        paras = BiliOpusRenderer().render([
+            _block("quote", "[See thread](https://x.com/a)", "[见讨论帖](https://x.com/a)"),
+        ])
+        assert _words(paras[0]) == "见讨论帖"
+        assert _words(paras[1]) == "https://x.com/a"
+
+    def test_list_item_keeps_one_copy_of_url(self):
+        """列表项的双语在同一段里（中间一个换行），两半各自按语种降级。"""
+        paras = BiliOpusRenderer().render([
+            _block("li", "Fixed [MC-1](https://bugs.mojang.com/browse/MC-1)",
+                   "修复了 [MC-1](https://bugs.mojang.com/browse/MC-1)", {"indent_level": 0}),
+        ])
+        assert _words(paras[0]) == "修复了 MC-1\nFixed https://bugs.mojang.com/browse/MC-1"
+
+    def test_untranslated_paragraph_keeps_url(self):
+        """没有译文时正文就是原文，留地址而不是一个看不懂的链接文字。"""
+        paras = BiliOpusRenderer().render([_block("p", "See [here](https://x.com/a)", "")])
+        assert _words(paras[0]) == "See https://x.com/a"
+
+    def test_signature_link_still_clickable(self):
+        """署名地址不受影响：仍是 link 节点，译文、原文两处都可点。"""
+        paras = BiliOpusRenderer().render([
+            _block("p", "See [MCTTK](https://github.com/jiubook/MCTTK)",
+                   "见 [MCTTK](https://github.com/jiubook/MCTTK)"),
+        ])
+        assert [any(n["node_type"] == 4 for n in p["text"]["nodes"]) for p in paras] == [True, True]
 
 
 # ── 模块内容（Markdown）→ 段落 ───────────────────────

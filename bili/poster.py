@@ -56,6 +56,16 @@ PUBLISH_OPUS_URL = f"{API_BASE}/x/dynamic/feed/create/opus"
 # 图文正文图片上传：返回 image_url / image_width / image_height / img_size，
 # 正好是段落模型里 pic.pics[] 需要的四个字段（upcover 只给 url，不够用）
 UPLOAD_BFS_URL = f"{API_BASE}/x/dynamic/feed/draw/upload_bfs"
+# 创作中心稿件列表（只读）。发布接口报错后靠它回查「稿件到底生成没有」：
+# 实测 2026-12-09 `create/opus` 返回 -504 时稿件其实已经建好并进入待审核。
+ARTICLE_LIST_URL = f"{API_BASE}/x/article/creative/article/list"
+# 回查只认这个时间窗内创建的同标题稿件，免得把几个月前的同名文章当成本次结果
+PUBLISH_VERIFY_WINDOW = 900
+# 列表比发布接口慢一拍：查不到就等几秒再查，这是发布失败路径上的额外延迟
+PUBLISH_VERIFY_ATTEMPTS = 3
+PUBLISH_VERIFY_INTERVAL = 2
+# 服务器与本机的时钟偏差容忍：创建时间比现在「未来」超过这个秒数就认为不可信
+_CLOCK_SKEW_SECONDS = 60
 
 # 已经是 B站站内的图，不需要（也不该）再上传
 BILI_IMAGE_HOSTS = ("hdslb.com", "bilibili.com", "biliimg.com")
@@ -81,6 +91,8 @@ ERROR_HINTS = {
     -17: "当前账号无权投稿到该分区",
     37106: "草稿数已达上限（999），请先清理草稿",
     37130: "正文里还有外链图片，整篇被拒绝",
+    37124: "专栏内容超过 10 万字上限（B站 编辑器硬限制）",
+    -504: "B站 服务端处理超时/繁忙，稿件可能已经生成",
 }
 
 DEFAULT_BILI_CONFIG = {
@@ -441,6 +453,30 @@ def ensure_ok(payload: dict, action: str) -> dict:
     raise BiliError(f"{action} 失败: {detail}")
 
 
+def _to_int(value) -> int | None:
+    """接口里的数字字段可能是 str / int / None，转不动就返回 None。"""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _article_url(article: dict) -> str:
+    """稿件列表里的一条记录 → 对外地址。
+
+    待审核的稿件 `view_url` 是空的（审核通过前打不开），但 `edit_url` 里带着 dyn_id，
+    正好能拼出段模型的对外地址；两者都没有才退回 cv 号。
+    """
+    view = str(article.get("view_url") or "").strip()
+    if view:
+        return view
+    match = re.search(r"[?&]dyn_id=(\d+)", str(article.get("edit_url") or ""))
+    if match:
+        return f"{OPUS_URL_PREFIX}{match.group(1)}"
+    article_id = article.get("id")
+    return f"https://www.bilibili.com/read/cv{article_id}" if article_id else ""
+
+
 # ── 发帖器 ───────────────────────────────────────────
 
 class BilibiliPoster:
@@ -714,6 +750,91 @@ class BilibiliPoster:
             "url": f"https://www.bilibili.com/read/cv{cv_id}" if cv_id else None,
         }
 
+    # ── 发布结果核对 ──
+    #
+    # 为什么需要：发布接口是「先建稿件、再回结果」，实测 2026-12-09 `create/opus` 返回
+    # code=-504（服务端处理超时）时稿件已经生成、进入待审核（创作中心里 cv 号都在）。
+    # 只按 code 判失败会带来两个后果：① 日志误报「投稿失败」，人工以为没发出去；
+    # ② 本地不记账，下次 --post-only 会再发一篇重复的。
+
+    def find_recent_article(self, title: str, *, within_seconds: int = PUBLISH_VERIFY_WINDOW) -> dict | None:
+        """在创作中心稿件列表里找刚生成的同名稿件，返回 {id,state,state_desc,url}。
+
+        按「标题 + 创建时间窗」匹配：出错时拿不到稿件号，只能靠这两样认。列表按发布时间
+        倒序，所以同名里第一条命中的就是最新的那条；超出时间窗的是历史同名文章，跳过。
+        拿不到可用创建时间的条目也跳过：没有时间戳就分不清是这次发的还是上一次的，
+        认错了会记成「已成功」而漏掉真正该补发的那篇。
+        """
+        wanted = (title or "").strip()
+        if not wanted:
+            return None
+        resp = self.session.get(
+            ARTICLE_LIST_URL,
+            params={"pn": 1, "ps": 20, "sort": "publish_time", "order": "desc"},
+            timeout=self.timeout, verify=self.verify,
+        )
+        payload = ensure_ok(decode_json(resp, "稿件列表"), "稿件列表")
+        articles = (payload.get("artlist") or {}).get("articles") or (
+            (payload.get("data") or {}).get("artlist") or {}
+        ).get("articles") or []
+        now = int(time.time())
+        for article in articles:
+            if str(article.get("title") or "").strip() != wanted:
+                continue
+            # publish_time 对待审核稿件是 0，ctime 才是创建时间
+            created = _to_int(article.get("publish_time")) or _to_int(article.get("ctime")) or 0
+            if not created:
+                log_debug("[B站] 同名稿件没有可用的创建时间，跳过: id=%s", article.get("id"))
+                continue
+            if created > now + _CLOCK_SKEW_SECONDS or now - created > within_seconds:
+                continue
+            state = _to_int(article.get("state"))
+            return {
+                "id": _to_int(article.get("id")),
+                "state": state,
+                "state_desc": STATE_TEXT.get(state, "未知" if state is None else str(state)),
+                "url": _article_url(article),
+            }
+        return None
+
+    def _recover_publish(self, title: str) -> dict | None:
+        """发布接口报错后回查：只有确实生成、且状态是「已发布 / 待审核」才算成功。
+
+        创作中心的列表比发布接口慢一拍，所以查不到时间隔几秒再查，最多
+        `PUBLISH_VERIFY_ATTEMPTS` 次——一次没查到就判失败，重投会多发一篇重复的。
+        查询本身报错（风控这类）不再重试，直接按失败处理，让人去核对；宁可让人多看一眼，
+        也不假装发成功。
+        """
+        for attempt in range(1, PUBLISH_VERIFY_ATTEMPTS + 1):
+            try:
+                found = self.find_recent_article(title)
+            except BiliError as e:
+                log_warning("[B站] 回查稿件列表失败，按发布失败处理: %s", e)
+                return None
+            except requests.RequestException as e:
+                log_warning("[B站] 回查稿件列表失败（第 %d/%d 次），稍后重试: %s",
+                            attempt, PUBLISH_VERIFY_ATTEMPTS, e)
+                found = None
+            if found:
+                # 稿件在，但状态不是成功态（未通过 / 已删除）：不用再等，按失败处理
+                return found if found.get("state") in (0, 1, -2) else None
+            if attempt < PUBLISH_VERIFY_ATTEMPTS:
+                time.sleep(PUBLISH_VERIFY_INTERVAL)
+        log_debug("[B站] %d 次回查都没在创作中心看到这篇稿件: %s", PUBLISH_VERIFY_ATTEMPTS, title)
+        return None
+
+    @staticmethod
+    def _apply_recovered(result: dict, recovered: dict, error: Exception, action: str) -> None:
+        """把「回查到的稿件」写进结果：接口报了错，但稿件其实已经生成。"""
+        result["ok"] = True
+        result["cv_id"] = recovered["id"]
+        result["state"] = recovered["state"]
+        result["state_desc"] = recovered["state_desc"]
+        result["url"] = recovered["url"] or None
+        result["pending_review"] = recovered["state"] == -2
+        log_warning("[B站] %s 报错（%s），但稿件已在创作中心生成：%s（%s）",
+                    action, error, result["url"] or result["edit_url"], result["state_desc"])
+
     def publish(self, title: str, content: str, summary: str = "", cover_url: str = "") -> dict:
         """存草稿（+ 按配置提交）。返回结构化结果，不抛业务错误，方便批量流程记账。"""
         result = {
@@ -733,7 +854,8 @@ class BilibiliPoster:
         try:
             self._require_cookies()
             draft = self.save_draft(title, content, summary, cover_url)
-        except BiliError as e:
+        except (BiliError, requests.RequestException) as e:
+            # 草稿接口也可能超时：草稿或许已经建好，重投前先看一眼草稿箱
             result["error"] = str(e)
             log_warning("[B站] 存草稿失败: %s", e)
             return result
@@ -749,10 +871,17 @@ class BilibiliPoster:
 
         try:
             submitted = self.submit(draft, title, content, summary, cover_url)
-        except BiliError as e:
+        except (BiliError, requests.RequestException) as e:
+            # 传输异常（读超时、连接被重置）与业务错误一样：请求可能已经到达服务端，
+            # 稿件也许已经生成，必须回查一次再判失败，否则下次 --post-only 会重发一篇
+            recovered = self._recover_publish(title)
+            if recovered:
+                self._apply_recovered(result, recovered, e, "提交投稿")
+                return result
             # 412/请求失败时草稿仍在，这是可交付的结果，不能算「没发出去」
             result["error"] = str(e)
-            log_warning("[B站] 提交投稿失败，草稿已保留: %s（%s）", result["edit_url"], e)
+            log_warning("[B站] 提交投稿失败，草稿已保留: %s（%s）；"
+                        "重投前先到创作中心核对，避免重复投稿", result["edit_url"], e)
             return result
 
         state = submitted["state"]
@@ -1029,7 +1158,8 @@ class BilibiliPoster:
         try:
             self._require_cookies()
             draft = self.save_opus_draft(title, paragraphs, summary=summary, cover_url=cover_url)
-        except BiliError as e:
+        except (BiliError, requests.RequestException) as e:
+            # 草稿接口也可能超时：草稿或许已经建好，重投前先看一眼草稿箱
             result["error"] = str(e)
             log_warning("[B站] 存段模型草稿失败: %s", e)
             return result
@@ -1047,10 +1177,16 @@ class BilibiliPoster:
 
         try:
             published = self.publish_opus(draft, title, paragraphs, cover_url=cover_url)
-        except BiliError as e:
+        except (BiliError, requests.RequestException) as e:
+            # 与老接口同一条：传输异常也要回查（-504 / 读超时都可能已经建好并发布）
+            recovered = self._recover_publish(title)
+            if recovered:
+                self._apply_recovered(result, recovered, e, "发布段模型稿件")
+                return result
             # 412/风控时草稿仍在，这是可交付的结果，不能算「没发出去」
             result["error"] = str(e)
-            log_warning("[B站] 发布失败，草稿已保留: %s（%s）", result["edit_url"], e)
+            log_warning("[B站] 发布失败，草稿可能已被发布消耗: %s（%s）；"
+                        "重投前先到创作中心核对，避免重复投稿", result["edit_url"], e)
             return result
 
         result["ok"] = True

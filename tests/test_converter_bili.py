@@ -142,6 +142,15 @@ class TestBiliHTMLRenderer:
         out = self.r.render([_block("weird", "Hello", "你好")])
         assert "<p>你好</p>" in out
 
+    def test_bilingual_link_keeps_one_copy(self):
+        """译文留显示文字、原文留地址：同一个地址只占一遍字数（见 bili.degrade_link）。"""
+        out = self.r.render([
+            _block("p", "See [here](https://x.com/a)", "见 [这里](https://x.com/a)"),
+        ])
+        assert "<p>见 这里</p>" in out
+        assert "<blockquote><p>See https://x.com/a</p></blockquote>" in out
+        assert "这里（" not in out
+
 
 # ── J2MMConverter.convert_to_bili_html ───────────────
 
@@ -201,7 +210,8 @@ class TestConvertToBiliHtml:
         out = J2MMConverter(modules).convert_to_bili_html(self._data())
         assert '<a href="https://github.com/jiubook/MCTTK">MCTTK</a>' in out
         assert '<a href="https://a.com">' not in out
-        assert "工具" in out
+        # 模块模板里一个地址只出现一次，降级后文字与地址都留着
+        assert "工具（https://a.com）" in out
         assert "[b]" not in out
         assert "[url=" not in out
 

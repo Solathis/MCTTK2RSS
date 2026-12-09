@@ -15,7 +15,7 @@
 import html
 import re
 
-from bili import degrade_link, is_signature_link
+from bili import LINK_KEEP_BOTH, LINK_KEEP_LABEL, LINK_KEEP_URL, degrade_link, is_signature_link
 from utils import rewrite_md_links
 
 
@@ -42,29 +42,40 @@ def _md_images_to_html(text: str) -> str:
     )
 
 
-def _md_links_to_html(text: str) -> str:
-    """把 Markdown 链接 [文字](URL) 转成 <a href>；非署名链接只留「文字（URL）」。
+def _md_links_to_html(text: str, *, keep: str = LINK_KEEP_BOTH) -> str:
+    """把 Markdown 链接 [文字](URL) 转成 <a href>；非署名链接降级成纯文本。
 
     专栏只认 HTML、没有 BBCode，但外链点开是 B站 的「离开 B站」提示页（实测），
-    所以除署名外一律降级成纯文本，地址仍留在正文里供读者复制。
+    所以除署名外一律降级成纯文本。`keep` 决定降级后留文字还是留地址：模块模板一个
+    地址只出现一次，两边都留（默认）；双语正文按语种各留一半，见 bili.degrade_link。
     """
     if not text:
         return text
     return rewrite_md_links(
         _md_images_to_html(text),
         lambda label, url: f'<a href="{url}">{label}</a>' if is_signature_link(url)
-        else degrade_link(label, url),
+        else degrade_link(label, url, keep=keep),
     )
 
 
-def inline_html(text: str) -> str:
+def inline_html(text: str, *, keep: str = LINK_KEEP_BOTH) -> str:
     """把一段译文/原文转成专栏 HTML 的行内内容。
 
     顺序不能反：先转义再插标签，否则我们插入的 <a>/<img> 会被一起转义成字面量。
     """
     if not text:
         return ""
-    return _md_links_to_html(escape_html(text))
+    return _md_links_to_html(escape_html(text), keep=keep)
+
+
+def _body_keep(translated: str) -> str:
+    """正文的链接降级口径：译文留显示文字、原文留地址。
+
+    双语正文里同一个地址译文、原文各写一遍，两处都留「文字（URL）」等于把地址计了
+    两遍字数（B站 正文上限 100000 字），所以各留一半。没有译文时正文就是原文，
+    按原文处理（留地址），免得英文段落里只剩一个看不懂的链接文字。
+    """
+    return LINK_KEEP_LABEL if translated else LINK_KEEP_URL
 
 
 def _markdown_inline_to_html(text: str) -> str:
@@ -139,6 +150,28 @@ def markdown_to_html(md: str) -> str:
     return '\n'.join(parts)
 
 
+# ── 正文字数（B站 有 100000 字上限）──────────────────
+
+# 行内换行与块级结束标签在编辑器里都算一次换行，数字数时要补回来：
+# 直接剥标签会把「两段之间的换行」漏掉，估算偏低就可能把超限的正文投出去。
+_BREAK_TAG = re.compile(
+    r'<br\s*/?>|</(?:p|h1|h2|h3|h4|li|blockquote|pre|figure)\s*>', re.IGNORECASE
+)
+_ANY_TAG = re.compile(r'<[^>]+>')
+
+
+def html_char_count(content: str) -> int:
+    """估算专栏 HTML 正文有多少字（去标签、换行按 1 个字算）。
+
+    只用来判断「是否超过 bilibili.max_body_chars」：宁多算不少算——多算只会多丢一段
+    英文原文，少算则整篇被 B站 拒绝。实体（`&amp;`）按解压后的长度算。
+    """
+    if not content:
+        return 0
+    text = html.unescape(_ANY_TAG.sub('', _BREAK_TAG.sub('\n', content)))
+    return len(text.strip())
+
+
 # ── 专栏 HTML 渲染器（B站）───────────────────────────
 
 class BiliHTMLRenderer:
@@ -193,9 +226,9 @@ class BiliHTMLRenderer:
         text = tr or src
         if not text:
             return ''
-        content = inline_html(text)
+        content = inline_html(text, keep=_body_keep(tr))
         if tr and src and tr != src:
-            content += f'<blockquote><p>{inline_html(src)}</p></blockquote>'
+            content += f'<blockquote><p>{inline_html(src, keep=LINK_KEEP_URL)}</p></blockquote>'
         return content
 
     def _render_para(self, block):
@@ -204,9 +237,9 @@ class BiliHTMLRenderer:
         text = tr or src
         if not text:
             return ''
-        parts = [f'<p>{inline_html(text)}</p>']
+        parts = [f'<p>{inline_html(text, keep=_body_keep(tr))}</p>']
         if tr and src and tr != src:
-            parts.append(f'<blockquote><p>{inline_html(src)}</p></blockquote>')
+            parts.append(f'<blockquote><p>{inline_html(src, keep=LINK_KEEP_URL)}</p></blockquote>')
         return '\n'.join(parts)
 
     def _render_heading(self, block):
@@ -218,12 +251,12 @@ class BiliHTMLRenderer:
             return ''
         if btype in ('h1', 'h2'):
             # 专栏只支持一级标题，h2 也只能落到 h1
-            rendered = f'<h1>{inline_html(text)}</h1>'
+            rendered = f'<h1>{inline_html(text, keep=_body_keep(tr))}</h1>'
         else:
             # h3/h4 降级成加粗段落，避免整篇都是大标题
-            rendered = f'<p><strong>{inline_html(text)}</strong></p>'
+            rendered = f'<p><strong>{inline_html(text, keep=_body_keep(tr))}</strong></p>'
         if tr and src and tr != src:
-            rendered += f'\n<blockquote><p>{inline_html(src)}</p></blockquote>'
+            rendered += f'\n<blockquote><p>{inline_html(src, keep=LINK_KEEP_URL)}</p></blockquote>'
         return rendered
 
     def _render_quote(self, block):
@@ -232,9 +265,9 @@ class BiliHTMLRenderer:
         text = tr or src
         if not text:
             return ''
-        parts = [f'<blockquote><p>{inline_html(text)}</p></blockquote>']
+        parts = [f'<blockquote><p>{inline_html(text, keep=_body_keep(tr))}</p></blockquote>']
         if tr and src and tr != src:
-            parts.append(f'<blockquote><p>{inline_html(src)}</p></blockquote>')
+            parts.append(f'<blockquote><p>{inline_html(src, keep=LINK_KEEP_URL)}</p></blockquote>')
         return '\n'.join(parts)
 
     def _render_img(self, block):

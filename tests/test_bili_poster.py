@@ -74,7 +74,10 @@ class FakeSession:
         self.calls.append((method, url, kwargs))
         if not self.queue:
             raise AssertionError(f"没料到还会请求 {method} {url}")
-        return self.queue.pop(0)
+        item = self.queue.pop(0)
+        if isinstance(item, Exception):
+            raise item  # 用例可以用它模拟传输异常（超时、连接被重置）
+        return item
 
     def get(self, url, **kwargs):
         return self._record("GET", url, kwargs)
@@ -971,6 +974,12 @@ class TestPublishRecovery:
     重复的。所以发布报错后先回查创作中心稿件列表，确认生成了才算成功。
     """
 
+    @pytest.fixture(autouse=True)
+    def _single_lookup(self, monkeypatch):
+        """默认只回查一次（大多数用例只关心「查到了什么」），重试用例自己改回多次。"""
+        monkeypatch.setattr(bili_poster, "PUBLISH_VERIFY_ATTEMPTS", 1)
+        monkeypatch.setattr(bili_poster.time, "sleep", lambda *_args: None)
+
     def _post_opus_with(self, session, tmp_path):
         json_path, opus_path = _write_opus_article(tmp_path)
         return _opus_poster(session, submit="publish").post_news_file(
@@ -1062,6 +1071,92 @@ class TestPublishRecovery:
 
         assert result["ok"] is True
         assert result["pending_review"] is True
+
+    def test_publish_timeout_also_recovered(self, cookies, tmp_path):
+        """客户端读超时：请求可能已经到达服务端，稿件也许已经生成，必须回查再判失败。"""
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            requests.Timeout("read timeout"),
+            _article_list(_article()),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is True
+        assert result["pending_review"] is True
+        assert session.urls("GET") == [bili_poster.ARTICLE_LIST_URL]
+
+    def test_html_submit_timeout_also_recovered(self, cookies, tmp_path):
+        """老接口（renderer=html）的传输异常同样回查。"""
+        json_path, html_path = _write_article(tmp_path)
+        session = FakeSession(DRAFT_OK, requests.Timeout("read timeout"), _article_list(_article()))
+
+        result = make_poster(session, submit="publish").post_news_file(
+            "news_x", str(json_path), str(html_path)
+        )
+
+        assert result["ok"] is True
+
+    def test_entry_without_timestamp_not_matched(self, cookies, tmp_path):
+        """同名但没有可用的创建时间：分不清是这次发的还是上次的，不能认。"""
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(ctime=0, publish_time=0)),
+        )
+
+        assert self._post_opus_with(session, tmp_path)["ok"] is False
+
+    def test_future_timestamp_not_matched(self, cookies, tmp_path):
+        """publish_time 在未来的（定时发布）不是这次发出去的。"""
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(publish_time=int(time.time()) + 86400)),
+        )
+
+        assert self._post_opus_with(session, tmp_path)["ok"] is False
+
+    def test_lookup_retried_until_list_catches_up(self, cookies, tmp_path, monkeypatch):
+        """列表比发布接口慢一拍：第一次查不到要再查，别直接判失败。"""
+        monkeypatch.setattr(bili_poster, "PUBLISH_VERIFY_ATTEMPTS", 3)
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(),               # 第一次：列表还没同步
+            _article_list(_article()),     # 第二次：查到了
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is True
+        assert session.urls("GET") == [bili_poster.ARTICLE_LIST_URL] * 2
+
+    def test_lookup_timeout_retried(self, cookies, tmp_path, monkeypatch):
+        """回查本身网络抖动也要重试，不然一次超时就白判失败。"""
+        monkeypatch.setattr(bili_poster, "PUBLISH_VERIFY_ATTEMPTS", 2)
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            requests.Timeout("list timeout"),
+            _article_list(_article()),
+        )
+
+        assert self._post_opus_with(session, tmp_path)["ok"] is True
+
+    def test_gives_up_after_all_attempts(self, cookies, tmp_path, monkeypatch):
+        """查满次数还是没有：判失败，交给人工核对（不假装成功）。"""
+        monkeypatch.setattr(bili_poster, "PUBLISH_VERIFY_ATTEMPTS", 3)
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(), _article_list(), _article_list(),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is False
+        assert session.urls("GET") == [bili_poster.ARTICLE_LIST_URL] * 3
 
     def test_error_hints_for_known_codes(self, cookies):
         """37124 = 专栏内容超 10 万字：日志里要直接看懂，而不是只有一串数字。"""

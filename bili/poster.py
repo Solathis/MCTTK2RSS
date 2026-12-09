@@ -60,6 +60,11 @@ UPLOAD_BFS_URL = f"{API_BASE}/x/dynamic/feed/draw/upload_bfs"
 ARTICLE_LIST_URL = f"{API_BASE}/x/article/creative/article/list"
 # 回查只认这个时间窗内创建的同标题稿件，免得把几个月前的同名文章当成本次结果
 PUBLISH_VERIFY_WINDOW = 900
+# 列表比发布接口慢一拍：查不到就等几秒再查，这是发布失败路径上的额外延迟
+PUBLISH_VERIFY_ATTEMPTS = 3
+PUBLISH_VERIFY_INTERVAL = 2
+# 服务器与本机的时钟偏差容忍：创建时间比现在「未来」超过这个秒数就认为不可信
+_CLOCK_SKEW_SECONDS = 60
 
 # 已经是 B站站内的图，不需要（也不该）再上传
 BILI_IMAGE_HOSTS = ("hdslb.com", "bilibili.com", "biliimg.com")
@@ -750,6 +755,8 @@ class BilibiliPoster:
 
         按「标题 + 创建时间窗」匹配：出错时拿不到稿件号，只能靠这两样认。列表按发布时间
         倒序，所以同名里第一条命中的就是最新的那条；超出时间窗的是历史同名文章，跳过。
+        拿不到可用创建时间的条目也跳过：没有时间戳就分不清是这次发的还是上一次的，
+        认错了会记成「已成功」而漏掉真正该补发的那篇。
         """
         wanted = (title or "").strip()
         if not wanted:
@@ -767,8 +774,12 @@ class BilibiliPoster:
         for article in articles:
             if str(article.get("title") or "").strip() != wanted:
                 continue
+            # publish_time 对待审核稿件是 0，ctime 才是创建时间
             created = _to_int(article.get("publish_time")) or _to_int(article.get("ctime")) or 0
-            if created and now - created > within_seconds:
+            if not created:
+                log_debug("[B站] 同名稿件没有可用的创建时间，跳过: id=%s", article.get("id"))
+                continue
+            if created > now + _CLOCK_SKEW_SECONDS or now - created > within_seconds:
                 continue
             state = _to_int(article.get("state"))
             return {
@@ -782,16 +793,28 @@ class BilibiliPoster:
     def _recover_publish(self, title: str) -> dict | None:
         """发布接口报错后回查：只有确实生成、且状态是「已发布 / 待审核」才算成功。
 
-        回查本身失败（网络、风控）时按失败处理——宁可让人去核对，也不假装发成功。
+        创作中心的列表比发布接口慢一拍，所以查不到时间隔几秒再查，最多
+        `PUBLISH_VERIFY_ATTEMPTS` 次——一次没查到就判失败，重投会多发一篇重复的。
+        查询本身报错（风控这类）不再重试，直接按失败处理，让人去核对；宁可让人多看一眼，
+        也不假装发成功。
         """
-        try:
-            found = self.find_recent_article(title)
-        except (BiliError, requests.RequestException) as e:
-            log_warning("[B站] 回查稿件列表失败，按发布失败处理: %s", e)
-            return None
-        if not found or found.get("state") not in (0, 1, -2):
-            return None
-        return found
+        for attempt in range(1, PUBLISH_VERIFY_ATTEMPTS + 1):
+            try:
+                found = self.find_recent_article(title)
+            except BiliError as e:
+                log_warning("[B站] 回查稿件列表失败，按发布失败处理: %s", e)
+                return None
+            except requests.RequestException as e:
+                log_warning("[B站] 回查稿件列表失败（第 %d/%d 次），稍后重试: %s",
+                            attempt, PUBLISH_VERIFY_ATTEMPTS, e)
+                found = None
+            if found:
+                # 稿件在，但状态不是成功态（未通过 / 已删除）：不用再等，按失败处理
+                return found if found.get("state") in (0, 1, -2) else None
+            if attempt < PUBLISH_VERIFY_ATTEMPTS:
+                time.sleep(PUBLISH_VERIFY_INTERVAL)
+        log_debug("[B站] %d 次回查都没在创作中心看到这篇稿件: %s", PUBLISH_VERIFY_ATTEMPTS, title)
+        return None
 
     @staticmethod
     def _apply_recovered(result: dict, recovered: dict, error: Exception, action: str) -> None:
@@ -824,7 +847,8 @@ class BilibiliPoster:
         try:
             self._require_cookies()
             draft = self.save_draft(title, content, summary, cover_url)
-        except BiliError as e:
+        except (BiliError, requests.RequestException) as e:
+            # 草稿接口也可能超时：草稿或许已经建好，重投前先看一眼草稿箱
             result["error"] = str(e)
             log_warning("[B站] 存草稿失败: %s", e)
             return result
@@ -840,7 +864,9 @@ class BilibiliPoster:
 
         try:
             submitted = self.submit(draft, title, content, summary, cover_url)
-        except BiliError as e:
+        except (BiliError, requests.RequestException) as e:
+            # 传输异常（读超时、连接被重置）与业务错误一样：请求可能已经到达服务端，
+            # 稿件也许已经生成，必须回查一次再判失败，否则下次 --post-only 会重发一篇
             recovered = self._recover_publish(title)
             if recovered:
                 self._apply_recovered(result, recovered, e, "提交投稿")
@@ -1125,7 +1151,8 @@ class BilibiliPoster:
         try:
             self._require_cookies()
             draft = self.save_opus_draft(title, paragraphs, summary=summary, cover_url=cover_url)
-        except BiliError as e:
+        except (BiliError, requests.RequestException) as e:
+            # 草稿接口也可能超时：草稿或许已经建好，重投前先看一眼草稿箱
             result["error"] = str(e)
             log_warning("[B站] 存段模型草稿失败: %s", e)
             return result
@@ -1143,7 +1170,8 @@ class BilibiliPoster:
 
         try:
             published = self.publish_opus(draft, title, paragraphs, cover_url=cover_url)
-        except BiliError as e:
+        except (BiliError, requests.RequestException) as e:
+            # 与老接口同一条：传输异常也要回查（-504 / 读超时都可能已经建好并发布）
             recovered = self._recover_publish(title)
             if recovered:
                 self._apply_recovered(result, recovered, e, "发布段模型稿件")

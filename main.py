@@ -36,6 +36,7 @@ import sys
 import time
 from collections import Counter
 
+from bili import MAX_BODY_CHARS
 from bili.html import html_char_count
 from bili.opus import opus_char_count
 from converter import convert_bili_html_file, convert_bili_opus_file, convert_json_file
@@ -807,10 +808,15 @@ def _bili_body_limit(config: dict) -> int | None:
     if value is None:
         return None
     try:
-        return int(value)
+        limit = int(value)
     except (TypeError, ValueError):
         log_warning("[专栏] bilibili.max_body_chars 不是整数（%r），按默认上限处理", value)
         return None
+    if limit < 0:
+        # 只有 0 表示不限；负数按配错处理，免得写错一个负号就把上限整个关掉
+        log_warning("[专栏] bilibili.max_body_chars 是负数（%r），按默认上限处理", value)
+        return None
+    return limit
 
 
 def _bili_keep_headings(config: dict) -> list[str]:
@@ -850,9 +856,16 @@ def _bili_artifact_stale(content_path: str, json_path: str) -> bool:
 def _bili_content_oversize(content_path: str, renderer: str, max_body_chars: int | None) -> bool:
     """产物字数是否超过上限：老版本生成的产物直接投会被 B站 拒绝，得按新规则重渲。
 
-    读不出来时按「没超」处理：真有问题交给投稿接口自己报错，不在这里凭空拦住。
+    `max_body_chars` 为 None 时用转换器同一个默认上限（`bili.MAX_BODY_CHARS`）：这里当
+    「不限」的话，配置里写成 null 就会把超限产物直接投出去，而转换器其实会按 100000 裁。
+    0 才是不限。
+
+    读不出来（文件坏、结构不对）时按「没超」处理：真有问题交给投稿接口自己报错，
+    不在这里凭空拦住，更不能让一篇坏产物把整批投稿带下去。
     """
-    if not max_body_chars or max_body_chars <= 0:
+    if max_body_chars is None:
+        max_body_chars = MAX_BODY_CHARS
+    if max_body_chars <= 0:
         return False
     try:
         if renderer == "opus":
@@ -863,7 +876,7 @@ def _bili_content_oversize(content_path: str, renderer: str, max_body_chars: int
         else:
             with open(content_path, encoding="utf-8") as f:
                 chars = html_char_count(f.read())
-    except (OSError, ValueError, TypeError):
+    except (AttributeError, OSError, ValueError, TypeError):
         log_debug("[专栏] 读不出产物字数，跳过超限检查: %s", content_path, exc_info=True)
         return False
     if chars > max_body_chars:

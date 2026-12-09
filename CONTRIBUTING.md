@@ -352,6 +352,9 @@ python converter.py news.json --markdown-only
 一段中间切、丢到刚好压回上限为止；只剩译文仍超限时按「能丢的都丢」产出并告警。字数口径由
 `bili/html.html_char_count()` 与 `bili/opus.opus_char_count()` 各自估算，两套产物的落盘
 产物都已经在限内（`main._ensure_bili_content` 发现老产物超限会重渲）。
+**免裁小节**（`bilibili.keep_bilingual_headings`）不参与裁剪：官方更新日志的落款小节
+（`Get the Release` / `Get the Snapshot` 等）里是服务器 jar、漏洞追踪器、反馈网站的地址，
+而地址只写在英文原文副本上（见上一段），从文末丢原文时正好先丢这一节。
 
 **原文刷灰**：段模型的原文对照（引用框、列表项第二行、英文原标题）用 `color` 写成
 `#c9ccd0` 的灰色（编辑器取色板里的 `--Ga3`），译文保持默认色；HTML 版没有颜色能力

@@ -222,6 +222,15 @@ DEFAULT_CONFIG = {
         "summary_max_chars": 100,
         # 专栏正文字数上限（0 = 不限）；超限时转换器从文末整块丢英文原文
         "max_body_chars": 100_000,
+        # 免裁小节：这些标题（原文或译文包含即命中）之后的英文原文不参与裁剪，
+        # 否则落款小节的下载 / 漏洞追踪器 / 反馈地址会跟着丢。空列表 = 全部可裁
+        "keep_bilingual_headings": [
+            "Get the Release",
+            "Get the Snapshot",
+            "Get the Pre-Release",
+            "Get the Release Candidate",
+            "Get the beta/preview",
+        ],
         "attach_cover": True,
         "rehost_images": True,
         "max_inline_images": 20,

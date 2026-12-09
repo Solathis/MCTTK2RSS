@@ -226,7 +226,8 @@ class TestRunPostBili:
         item = _write_article(save_dir, "news_a", with_html=False)
         created = []
 
-        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None):
+        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None,
+                         keep_bilingual_headings=None):
             path = output_prefix + ".html"
             with open(path, "w", encoding="utf-8") as f:
                 f.write("<p>现场生成</p>")
@@ -246,7 +247,8 @@ class TestRunPostBili:
         item = _write_article(save_dir, "news_a")
         created = []
 
-        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None):
+        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None,
+                         keep_bilingual_headings=None):
             path = output_prefix + ".html"
             with open(path, "w", encoding="utf-8") as f:
                 f.write("<p>新正文</p>")
@@ -307,7 +309,8 @@ class TestRunPostBili:
         item = _write_article(save_dir, "news_a", with_html=False, with_opus=False)
         created = []
 
-        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None):
+        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None,
+                         keep_bilingual_headings=None):
             path = output_prefix + ".opus.json"
             with open(path, "w", encoding="utf-8") as f:
                 json.dump({"paragraphs": []}, f)
@@ -334,7 +337,8 @@ class TestRunPostBili:
         os.utime(save_dir / "news_a.json", (old, old))
         created = []
 
-        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None):
+        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None,
+                         keep_bilingual_headings=None):
             created.append(max_body_chars)
             return output_prefix + ".opus.json"
 
@@ -346,6 +350,35 @@ class TestRunPostBili:
 
         assert result["success"] == 1
         assert created == [50]
+
+    def test_keep_headings_passed_to_convert(self, save_dir, monkeypatch):
+        """配置里的免裁小节要一路传到转换入口，否则改配置不生效。"""
+        item = _write_article(save_dir, "news_a", with_html=False)
+        seen = []
+
+        def fake_convert(json_path, output_prefix=None, modules_config=None, max_body_chars=None,
+                         keep_bilingual_headings=None):
+            seen.append(keep_bilingual_headings)
+            path = output_prefix + ".html"
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("<p>现场生成</p>")
+            return path
+
+        monkeypatch.setattr(main, "convert_bili_html_file", fake_convert)
+
+        result = main.run_post_bili(
+            [item], _make_config(save_dir, keep_bilingual_headings=["Get the Release"])
+        )
+
+        assert result["success"] == 1
+        assert seen == [["Get the Release"]]
+
+    def test_keep_headings_falls_back_to_empty_on_bad_config(self):
+        assert main._bili_keep_headings({"bilibili": {"keep_bilingual_headings": "Get the Release"}}) == []
+        assert main._bili_keep_headings({"bilibili": {"keep_bilingual_headings": None}}) == []
+        assert main._bili_keep_headings(
+            {"bilibili": {"keep_bilingual_headings": [" A ", ""]}}
+        ) == ["A"]
 
     def test_oversized_artifact_reused_when_limit_disabled(self, save_dir, monkeypatch):
         """max_body_chars = 0 表示不限，老产物照样直接用（不白跑一次转换）。"""

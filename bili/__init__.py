@@ -33,6 +33,21 @@ LINK_KEEP_URL = "url"
 # 「从文末整块丢英文原文」压回来（见 converter._fit_body_limit）。
 MAX_BODY_CHARS = 100_000
 
+# 免裁小节（`bilibili.keep_bilingual_headings` 的默认值）：这些小节里的英文原文不参与
+# 上面的裁剪。官方更新日志的落款小节（`Get the Release` / `Get the Snapshot` …）放的是
+# 启动器、跨平台服务器 jar、漏洞追踪器、反馈网站这几条地址，而双语正文里地址只留在原文
+# 副本上（译文按 LINK_KEEP_LABEL 只留链接文字）——从文末丢原文时正好先丢这一段，读者就
+# 下不到 jar、也点不开漏洞追踪器了。
+# 匹配口径：标题的原文或译文**包含**其中任一项（不区分大小写）；小节范围到下一个同级或
+# 更高级标题为止。配成空列表 = 全部可裁。
+KEEP_BILINGUAL_HEADINGS = (
+    "Get the Release",
+    "Get the Snapshot",
+    "Get the Pre-Release",
+    "Get the Release Candidate",
+    "Get the beta/preview",
+)
+
 
 def is_signature_link(url: str) -> bool:
     """是否是必须保留超链接的署名地址（其余外链统一降级成纯文本）。"""

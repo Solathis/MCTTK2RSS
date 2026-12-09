@@ -10,12 +10,13 @@
 import json
 import unittest.mock
 
-from bili import MAX_BODY_CHARS
+from bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS
 from bili.html import html_char_count
 from bili.opus import opus_char_count
 from converter import (
     J2MMConverter,
     _original_block_indexes,
+    _protected_indexes,
     convert_bili_opus_file,
 )
 
@@ -144,6 +145,88 @@ class TestFitBodyLimit:
         assert trimmed.count("中 ") == full.count("中 "), "译文一段都不能少"
 
 
+# ── 免裁小节（bilibili.keep_bilingual_headings） ─────
+
+SERVER_JAR_URL = "https://piston-data.mojang.com/v1/objects/61082a6d/server.jar"
+
+
+def _footer_blocks():
+    """一段双语正文 + 官方落款小节：下载地址只写在英文原文副本上。"""
+    return _bilingual_pairs(6) + [
+        _block("h2", "Get the Release", "获取正式版"),
+        _block("p", "Cross-platform server jar:", "跨平台服务器 jar："),
+        _block("li", f"[Minecraft server jar]({SERVER_JAR_URL})",
+               f"[Minecraft 服务器 jar]({SERVER_JAR_URL})"),
+    ]
+
+
+def _texts(paragraphs):
+    return [_words(paragraph) for paragraph in paragraphs]
+
+
+class TestKeepBilingualHeadings:
+    """落款小节里的下载 / 漏洞追踪器 / 反馈地址只写在英文原文副本上。
+
+    裁剪是从文末往回丢原文，正好先丢这一节；不护住它，读者就拿不到服务器 jar 与漏洞
+    追踪器的地址（译文只留链接文字）。`bilibili.keep_bilingual_headings` 就是这条豁免。
+    """
+
+    def test_protected_section_keeps_original(self):
+        blocks = _footer_blocks()
+        full = J2MMConverter(bili_max_body_chars=0).convert_to_bili_opus(_data(blocks))
+        limit = opus_char_count(full) - 1  # 必须丢点什么才压得进上限
+
+        trimmed = J2MMConverter(bili_max_body_chars=limit).convert_to_bili_opus(_data(blocks))
+
+        assert opus_char_count(trimmed) <= limit
+        assert any(SERVER_JAR_URL in text for text in _texts(trimmed)), "落款小节的地址不能丢"
+
+    def test_section_is_trimmed_when_disabled(self):
+        """名单配成空列表 = 不保护：落款小节的原文跟着一起丢（旧行为）。"""
+        blocks = _footer_blocks()
+        full = J2MMConverter(bili_max_body_chars=0).convert_to_bili_opus(_data(blocks))
+        limit = opus_char_count(full) - 1
+
+        trimmed = J2MMConverter(
+            bili_max_body_chars=limit, keep_bilingual_headings=[]
+        ).convert_to_bili_opus(_data(blocks))
+
+        assert not any(SERVER_JAR_URL in text for text in _texts(trimmed))
+
+    def test_html_artifact_protected_too(self):
+        blocks = _footer_blocks()
+        full = J2MMConverter(bili_max_body_chars=0).convert_to_bili_html(_data(blocks))
+        limit = html_char_count(full) - 1
+
+        trimmed = J2MMConverter(bili_max_body_chars=limit).convert_to_bili_html(_data(blocks))
+
+        assert html_char_count(trimmed) <= limit
+        assert SERVER_JAR_URL in trimmed
+
+    def test_default_headings_cover_official_footers(self):
+        assert J2MMConverter().bili_keep_headings == KEEP_BILINGUAL_HEADINGS
+
+    def test_matches_translated_heading(self):
+        """名单里写中文标题也能命中：原文和译文两边的标题都比。"""
+        blocks = [_block("h2", "Get the Snapshot", "获取快照"), _block("p", "EN a", "中 a")]
+        assert _protected_indexes(blocks, ["获取快照"]) == {0, 1}
+
+    def test_section_ends_at_same_or_higher_heading(self):
+        blocks = [
+            _block("h2", "Get the Release", "获取正式版"),
+            _block("h3", "Server", "服务器"),
+            _block("p", "EN a", "中 a"),
+            _block("h2", "Fixed bugs", "修复了漏洞"),
+            _block("p", "EN b", "中 b"),
+        ]
+        assert _protected_indexes(blocks, ["Get the Release"]) == {0, 1, 2}
+
+    def test_heading_mismatch_protects_nothing(self):
+        blocks = [_block("h2", "Fixed bugs", "修复了漏洞"), _block("p", "EN a", "中 a")]
+        assert _protected_indexes(blocks, ["Get the Release"]) == set()
+        assert _protected_indexes(blocks, []) == set()
+
+
 class TestLimitsThroughFileEntry:
     def test_written_artifact_already_trimmed(self, tmp_path):
         """裁剪发生在转换阶段：产物落盘时就已经在下限以内，发帖阶段不再二次处理。"""
@@ -158,3 +241,15 @@ class TestLimitsThroughFileEntry:
         paragraphs = artifact["paragraphs"]
         assert opus_char_count(paragraphs) <= 60
         assert _chinese(paragraphs), "译文不能一起丢掉"
+
+    def test_headings_passed_through_file_entry(self, tmp_path):
+        """配置项要传到文件入口：配成空列表后落款小节的地址照样会被裁掉。"""
+        json_path = tmp_path / "news_x.json"
+        json_path.write_text(json.dumps(_data(_footer_blocks()), ensure_ascii=False),
+                             encoding="utf-8")
+        convert_bili_opus_file(
+            str(json_path), output_prefix=str(tmp_path / "news_x"),
+            max_body_chars=80, keep_bilingual_headings=[],
+        )
+        artifact = json.loads((tmp_path / "news_x.opus.json").read_text(encoding="utf-8"))
+        assert not any(SERVER_JAR_URL in text for text in _texts(artifact["paragraphs"]))

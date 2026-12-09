@@ -22,7 +22,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from bili import MAX_BODY_CHARS, is_signature_link
+from bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS, is_signature_link
 from bili.html import BiliHTMLRenderer, escape_html, html_char_count, markdown_to_html
 from bili.opus import BiliOpusRenderer, OpusDocument, markdown_to_paragraphs, opus_char_count
 from log_setup import log_debug, log_error, log_info, log_warning, setup_logging
@@ -342,8 +342,46 @@ def _blocks_dropping_originals(blocks: list[dict], dropped: set[int]) -> list[di
     ]
 
 
+_HEADING_LEVELS = {'h1': 1, 'h2': 2, 'h3': 3, 'h4': 4}
+
+
+def _heading_level(block: dict) -> int:
+    """标题块的级别（h1=1 … h4=4）；不是标题返回 0。"""
+    return _HEADING_LEVELS.get((block.get('type') or '').lower(), 0)
+
+
+def _protected_indexes(blocks: list[dict], headings) -> set[int]:
+    """免裁小节的块下标：命中标题之后，到下一个同级或更高级标题之前（含标题本身）。
+
+    为什么要单独护住一段：官方更新日志的落款小节（`Get the Release` / `Get the Snapshot`
+    …）里是启动器、跨平台服务器 jar、漏洞追踪器、反馈网站的地址，而双语正文里地址只留在
+    英文原文副本上（译文按 LINK_KEEP_LABEL 只留显示文字，见 `bili.degrade_link`）。裁剪是
+    从文末往回丢原文，正好先丢这一节——读者就下不到 jar、也点不开漏洞追踪器。
+    """
+    keys = [str(item).strip().casefold() for item in (headings or ()) if str(item).strip()]
+    if not keys:
+        return set()
+
+    protected: set[int] = set()
+    section_level = 0
+    for index, block in enumerate(blocks):
+        level = _heading_level(block)
+        if level:
+            if section_level and level <= section_level:
+                section_level = 0  # 上一个免裁小节到头了
+            if not section_level:
+                source = (block.get('source_text') or '').casefold()
+                translated = (block.get('translated_text') or '').casefold()
+                if any(key in source or key in translated for key in keys):
+                    section_level = level
+        if section_level:
+            protected.add(index)
+    return protected
+
+
 def _fit_body_limit[Body](build: Callable[[list[dict]], Body], count: Callable[[Body], int],
-                          blocks: list[dict], limit: int | None) -> tuple[Body, int]:
+                          blocks: list[dict], limit: int | None,
+                          skip: set[int] | None = None) -> tuple[Body, int]:
     """正文超过专栏字数上限时，从文末开始整块丢英文原文，直到压回上限以内。
 
     为什么整块丢：末尾读者看到的要么是完整的双语对照，要么只剩译文；不能在一段中间
@@ -351,6 +389,8 @@ def _fit_body_limit[Body](build: Callable[[list[dict]], Body], count: Callable[[
     预览、标题下的正文），末尾的长更新清单最不值。
     `build(blocks)` 重建产物、`count(产物)` 数字数都由调用方给：HTML 与段模型的字数
     口径不同（见 `bili.html.html_char_count` / `bili.opus.opus_char_count`）。
+    `skip` 是不参与裁剪的块下标（免裁小节，见 `_protected_indexes`）：那里的原文副本是
+    下载 / 漏洞追踪器 / 反馈地址的唯一载体，丢了读者就拿不到地址。
 
     返回（产物, 丢掉的原文块数）。整篇只剩译文仍然超限时按「能丢的都丢」处理并告警，
     不再截断译文——该做的是精简文章，不是让程序把中文也砍掉。
@@ -361,7 +401,8 @@ def _fit_body_limit[Body](build: Callable[[list[dict]], Body], count: Callable[[
     if count(artifact) <= limit:
         return artifact, 0
 
-    originals = _original_block_indexes(blocks)
+    protected = skip or set()
+    originals = [index for index in _original_block_indexes(blocks) if index not in protected]
     if not originals:
         log_warning("[转换] 专栏正文 %d 字超过上限 %d，但正文没有英文原文可丢",
                     count(artifact), limit)
@@ -631,12 +672,19 @@ def _detect_article_type(title: str) -> str:
 # ── 主转换器 ─────────────────────────────────────────
 
 class J2MMConverter:
-    def __init__(self, modules_config: dict | None = None, bili_max_body_chars: int | None = None):
+    def __init__(self, modules_config: dict | None = None, bili_max_body_chars: int | None = None,
+                 keep_bilingual_headings=None):
         self.modules_config = modules_config or {'default_modules': [], 'custom_modules': []}
         # 专栏正文字数上限（0 或负数 = 不限）。两套专栏产物都按它裁剪，默认取 B站 的硬上限。
         self.bili_max_body_chars = (
             MAX_BODY_CHARS if bili_max_body_chars is None else int(bili_max_body_chars)
         )
+        # 免裁小节的标题关键词（`bilibili.keep_bilingual_headings`）：这些小节里的英文原文
+        # 不参与裁剪，否则落款小节的下载 / 漏洞追踪器 / 反馈地址会跟着丢掉。空 = 不保护。
+        headings = KEEP_BILINGUAL_HEADINGS if keep_bilingual_headings is None else keep_bilingual_headings
+        if isinstance(headings, str):
+            headings = [headings]
+        self.bili_keep_headings = tuple(str(item).strip() for item in headings if str(item).strip())
         self._bb = BBCodeRenderer()
         self._md = MarkdownRenderer()
         self._bili = BiliHTMLRenderer()
@@ -746,6 +794,7 @@ class J2MMConverter:
         content, _ = _fit_body_limit(
             lambda render_blocks: self._build_bili_html(json_data, article_type, render_blocks),
             html_char_count, blocks, self.bili_max_body_chars,
+            skip=_protected_indexes(blocks, self.bili_keep_headings),
         )
         return content
 
@@ -805,6 +854,7 @@ class J2MMConverter:
         paragraphs, _ = _fit_body_limit(
             lambda render_blocks: self._build_bili_opus(json_data, article_type, render_blocks),
             opus_char_count, blocks, self.bili_max_body_chars,
+            skip=_protected_indexes(blocks, self.bili_keep_headings),
         )
         return paragraphs
 
@@ -918,14 +968,16 @@ def convert_json_file(json_path: str, output_prefix: str = None, modules_config:
 
 
 def convert_bili_html_file(json_path: str, output_prefix: str = None, modules_config: dict = None,
-                           max_body_chars: int | None = None) -> str:
+                           max_body_chars: int | None = None,
+                           keep_bilingual_headings=None) -> str:
     """
     将单个 JSON 文件转换为 B站专栏 HTML (.html)
 
     与 convert_json_file 分开而不是合并成多返回值：后者的 (bbcode_path, md_path)
     会被 main 解包后继续往下传，改签名会波及调用方与测试，收益不足以抵消风险。
 
-    `max_body_chars` 缺省用 B站 的硬上限（`bili.MAX_BODY_CHARS`），超限时丢英文原文。
+    `max_body_chars` 缺省用 B站 的硬上限（`bili.MAX_BODY_CHARS`），超限时丢英文原文；
+    `keep_bilingual_headings` 是免裁小节的标题关键词（缺省用 `bili.KEEP_BILINGUAL_HEADINGS`）。
 
     Returns:
         html_path
@@ -933,7 +985,7 @@ def convert_bili_html_file(json_path: str, output_prefix: str = None, modules_co
     with open(json_path, encoding='utf-8') as f:
         data = json.load(f)
 
-    conv = J2MMConverter(modules_config, max_body_chars)
+    conv = J2MMConverter(modules_config, max_body_chars, keep_bilingual_headings)
     stem = output_prefix or Path(json_path).stem
     content = conv.convert_to_bili_html(data)
     html_path = f'{stem}.html'
@@ -944,13 +996,15 @@ def convert_bili_html_file(json_path: str, output_prefix: str = None, modules_co
 
 
 def convert_bili_opus_file(json_path: str, output_prefix: str = None, modules_config: dict = None,
-                           max_body_chars: int | None = None) -> str:
+                           max_body_chars: int | None = None,
+                           keep_bilingual_headings=None) -> str:
     """
     将单个 JSON 文件转换为 eva3 段落产物 (.opus.json)
 
     产物是派生物，结构固定为 {"paragraphs": [...]}，发帖阶段直接塞进 opus.content。
     与 .html 分开两个文件而不是二选一覆盖：两种 renderer 切换时不必重跑转换。
-    `max_body_chars` 缺省用 B站 的硬上限（`bili.MAX_BODY_CHARS`），超限时丢英文原文。
+    `max_body_chars` 缺省用 B站 的硬上限（`bili.MAX_BODY_CHARS`），超限时丢英文原文；
+    `keep_bilingual_headings` 是免裁小节的标题关键词（缺省用 `bili.KEEP_BILINGUAL_HEADINGS`）。
 
     Returns:
         opus_path
@@ -958,7 +1012,7 @@ def convert_bili_opus_file(json_path: str, output_prefix: str = None, modules_co
     with open(json_path, encoding='utf-8') as f:
         data = json.load(f)
 
-    conv = J2MMConverter(modules_config, max_body_chars)
+    conv = J2MMConverter(modules_config, max_body_chars, keep_bilingual_headings)
     stem = output_prefix or Path(json_path).stem
     paragraphs = conv.convert_to_bili_opus(data)
     opus_path = f'{stem}.opus.json'

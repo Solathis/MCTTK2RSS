@@ -394,7 +394,8 @@ def _process_single_article(news: dict, config: dict, save_dir: str, modules_cfg
         renderer = _bili_renderer(config)
         try:
             content_path = _convert_bili_content(
-                json_path, base_path, modules_cfg, renderer, _bili_body_limit(config)
+                json_path, base_path, modules_cfg, renderer, _bili_body_limit(config),
+                _bili_keep_headings(config),
             )
             log_info("[主] 已生成专栏正文（%s）: %s（%s）",
                      renderer, content_path, human_size(_safe_size(content_path)))
@@ -812,17 +813,29 @@ def _bili_body_limit(config: dict) -> int | None:
         return None
 
 
+def _bili_keep_headings(config: dict) -> list[str]:
+    """免裁小节的标题关键词（bilibili.keep_bilingual_headings）。配错时返回空列表 = 不保护。"""
+    value = (config.get("bilibili") or {}).get("keep_bilingual_headings")
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        log_warning("[专栏] bilibili.keep_bilingual_headings 不是列表（%r），按不保护处理", value)
+        return []
+    return [str(item).strip() for item in value if str(item).strip()]
+
+
 def _convert_bili_content(json_path: str, output_prefix: str, modules_cfg, renderer: str,
-                          max_body_chars: int | None = None) -> str:
+                          max_body_chars: int | None = None,
+                          keep_headings: list[str] | None = None) -> str:
     """按正文模型生成专栏产物（HTML 或段模型 JSON）。"""
     if renderer == "opus":
         return convert_bili_opus_file(
             json_path, output_prefix=output_prefix, modules_config=modules_cfg,
-            max_body_chars=max_body_chars,
+            max_body_chars=max_body_chars, keep_bilingual_headings=keep_headings,
         )
     return convert_bili_html_file(
         json_path, output_prefix=output_prefix, modules_config=modules_cfg,
-        max_body_chars=max_body_chars,
+        max_body_chars=max_body_chars, keep_bilingual_headings=keep_headings,
     )
 
 
@@ -860,7 +873,8 @@ def _bili_content_oversize(content_path: str, renderer: str, max_body_chars: int
 
 
 def _ensure_bili_content(json_path: str, content_path: str, modules_cfg, renderer: str,
-                         max_body_chars: int | None = None) -> str | None:
+                         max_body_chars: int | None = None,
+                         keep_headings: list[str] | None = None) -> str | None:
     """专栏正文产物缺失、比 JSON 旧、或字数超过上限时，按 JSON 现场生成。
 
     历史产物（专栏功能上线前抓的文章）没有这份文件，而 --scrape-only 只处理「新新闻」，
@@ -886,7 +900,8 @@ def _ensure_bili_content(json_path: str, content_path: str, modules_cfg, rendere
                  renderer, os.path.basename(content_path))
     stem = content_path[: -len(_bili_content_suffix(renderer))]
     try:
-        return _convert_bili_content(json_path, stem, modules_cfg, renderer, max_body_chars)
+        return _convert_bili_content(json_path, stem, modules_cfg, renderer, max_body_chars,
+                                     keep_headings)
     except Exception:  # noqa: BLE001 - 单篇转换失败按单篇失败处理，不中断整批
         log_error("[专栏] 生成专栏正文失败: %s", json_path, exc_info=True)
         return None
@@ -902,6 +917,7 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
     renderer = _bili_renderer(config)
     suffix = _bili_content_suffix(renderer)
     max_body_chars = _bili_body_limit(config)
+    keep_headings = _bili_keep_headings(config)
 
     for index, (stem, _txt_path, json_path) in enumerate(queue, 1):
         item_started = time.monotonic()
@@ -909,7 +925,7 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
 
         content_path = _ensure_bili_content(
             json_path, os.path.join(save_dir, stem + suffix), modules_cfg, renderer,
-            max_body_chars,
+            max_body_chars, keep_headings,
         )
         if not content_path:
             result["failed"] += 1

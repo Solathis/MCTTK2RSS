@@ -212,6 +212,11 @@ class TestConfigStructure:
         if "max_body_chars" in bili:
             # 0 = 不限；负数没有意义
             assert isinstance(bili["max_body_chars"], int) and bili["max_body_chars"] >= 0
+        if "keep_bilingual_headings" in bili:
+            # 免裁小节：空列表表示「全部可裁」，元素必须是非空字符串
+            headings = bili["keep_bilingual_headings"]
+            assert isinstance(headings, list)
+            assert all(isinstance(item, str) and item.strip() for item in headings)
 
     def test_bilibili_defaults_match_poster_module(self):
         """配置模板与 DEFAULT_CONFIG 里的 bilibili 键必须与 bili.poster 默认值一致。
@@ -226,6 +231,17 @@ class TestConfigStructure:
         assert set(DEFAULT_CONFIG["bilibili"]) == expected
         sample = json.loads(SAMPLE_PATH.read_text(encoding="utf-8"))
         assert set(sample["bilibili"]) == expected
+
+    def test_bilibili_default_values_are_shared(self):
+        """默认值也必须一致：只对键名做断言时，某一处写错值不会被发现。"""
+        from bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS
+        from bili.poster import DEFAULT_BILI_CONFIG
+        from scraper import DEFAULT_CONFIG
+
+        sample = json.loads(SAMPLE_PATH.read_text(encoding="utf-8"))["bilibili"]
+        for source in (DEFAULT_CONFIG["bilibili"], DEFAULT_BILI_CONFIG, sample):
+            assert source["max_body_chars"] == MAX_BODY_CHARS
+            assert list(source["keep_bilingual_headings"]) == list(KEEP_BILINGUAL_HEADINGS)
 
     def test_feedback_site_structure(self, config):
         if "feedback_site" not in config:

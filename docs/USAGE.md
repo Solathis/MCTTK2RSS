@@ -574,8 +574,14 @@ B站 专栏正文有 **100000 字**硬上限（编辑器直接拒绝超长正文
 
 - `bilibili.max_body_chars` 是这条上限（默认 `100000`，`0` = 不限）。字数按正文可见文字估算，
   段间换行也算 1 个字，宁可多算：多算只会多丢一段英文，少算则整篇被拒。
+- `bilibili.keep_bilingual_headings`（默认见配置样例）是**免裁小节**：标题的原文或译文包含
+  其中任一项（不区分大小写）时，这一小节（到下一个同级或更高级标题为止）的英文原文不参与裁剪。
+  官方更新日志的落款小节就是靠它保住的——`Get the Release` 里放着启动器、跨平台服务器 jar、
+  漏洞追踪器、反馈网站的地址，而这些地址只写在英文原文副本上（译文按语种只留链接文字），
+  从文末丢原文时正好先丢这一节，读者就下不到 jar、也打不开漏洞追踪器。配成 `[]` = 全部可裁。
 - 老产物（旧版本或旧配置生成的 `.opus.json` / `.html`）超过上限时，投稿前会按当前规则自动
-  重新生成（`main._ensure_bili_content`），不必手动删产物。
+  重新生成（`main._ensure_bili_content`），不必手动删产物；但**调高**上限或**改动**免裁名单
+  不会触发重建（产物已经合规），想让英文原文回来就删掉产物再投。
 - 裁剪只作用于专栏产物：`.txt`（BBCode）与 `.md` 仍是完整双语，论坛那边不受影响。
 
 ### 专栏开头摘要
@@ -947,6 +953,13 @@ git diff --cached --quiet || {
     "max_title_chars": 80,
     "summary_max_chars": 100,
     "max_body_chars": 100000,
+    "keep_bilingual_headings": [
+      "Get the Release",
+      "Get the Snapshot",
+      "Get the Pre-Release",
+      "Get the Release Candidate",
+      "Get the beta/preview"
+    ],
     "attach_cover": true,
     "rehost_images": true,
     "max_inline_images": 20,
@@ -1008,7 +1021,8 @@ git diff --cached --quiet || {
   原文留地址，只占一遍字数。改策略见 `bili/__init__.py` 的 `SIGNATURE_HOST` /
   `SIGNATURE_PATH` 与 `degrade_link()`
 - **专栏字数上限**：见[专栏正文字数上限](#专栏正文字数上限)。超限时从文末整块丢英文原文，
-  译文不截断；`bilibili.max_body_chars` 可改（`0` = 不限）
+  译文不截断；`bilibili.max_body_chars` 可改（`0` = 不限），落款小节（下载 / 漏洞追踪器 /
+  反馈地址）由 `bilibili.keep_bilingual_headings` 保底不裁
 - **验证码**：登录时若遇到验证码，优先从这次失败的登录响应里取验证码表单（站点要求验证码时，
   那张页面本身就是带验证码的登录页），取不到再重取登录页；识别仍用 `ddddocr`，单次流程最多试 5 次，
   识别失败时用 `captcha_answer` 备用答案。验证码页解析不出来时会把响应写进日志目录

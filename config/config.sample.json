@@ -199,6 +199,13 @@
     "max_title_chars": 80,
     "summary_max_chars": 100,
     "max_body_chars": 100000,
+    "keep_bilingual_headings": [
+      "Get the Release",
+      "Get the Snapshot",
+      "Get the Pre-Release",
+      "Get the Release Candidate",
+      "Get the beta/preview"
+    ],
     "attach_cover": true,
     "rehost_images": true,
     "max_inline_images": 20,

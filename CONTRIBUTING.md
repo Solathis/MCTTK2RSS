@@ -322,6 +322,9 @@ python converter.py news.json --markdown-only
   - `publish(title, content)` — 存草稿并按 `submit` 决定是否提交审核
   - `save_opus_draft(title, paragraphs)` — eva3 存草稿（封面 / 摘要 / AI 声明一起写入）
   - `publish_opus(draft, title, paragraphs)` — 按草稿号发布（`create/opus`）
+  - `find_recent_article(title)` — 只读回查创作中心稿件列表（标题 + 最近 15 分钟），
+    发布接口报错时用来判断「稿件到底生成没有」：`create/opus` 会先建稿件再回结果，
+    实测返回 `-504` 时稿件已经进待审核
   - `upload_bfs_image(data)` / `rehost_opus_images(paragraphs)` — 段模型正文图片上传（带宽高体积）
   - `post_news_file(stem, json, content_path, cover_path)` — 单篇完整投稿，按 `renderer` 分派
 - `load_cookies(cfg)` — 取登录凭据：环境变量优先于 `config/bili_cookies.json`

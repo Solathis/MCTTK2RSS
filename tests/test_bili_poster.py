@@ -4,6 +4,7 @@
 不断言实现细节（不检查内部变量名或日志措辞的精确文本）。
 """
 import json
+import time
 
 import pytest
 import requests
@@ -308,7 +309,12 @@ class TestPublish:
         assert "未通过" in result["error"]
 
     def test_submit_412_keeps_draft(self, cookies):
-        session = FakeSession(DRAFT_OK, FakeResponse(raw_text="blocked", status=412))
+        session = FakeSession(
+            DRAFT_OK,
+            FakeResponse(raw_text="blocked", status=412),
+            # 提交失败后会回查稿件列表；这里同样被风控 → 按失败处理
+            FakeResponse(raw_text="blocked", status=412),
+        )
 
         result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
 
@@ -317,6 +323,7 @@ class TestPublish:
         assert "aid=74916" in result["edit_url"]
         assert "412" in result["error"]
         assert len(session.urls("POST")) == 2  # 存草稿 + 一次提交，不重试
+        assert session.urls("GET") == [bili_poster.ARTICLE_LIST_URL]  # 只回查一次
 
     def test_draft_failure_skips_submit(self, cookies):
         session = FakeSession(err(-101, "账号未登录"))
@@ -897,6 +904,8 @@ class TestPostNewsFileOpus:
         session = FakeSession(
             FakeResponse({"code": 0, "data": {"article_id": 7}}),
             FakeResponse(None, status=412, raw_text=""),
+            # 发布失败后回查稿件列表也被风控
+            FakeResponse(None, status=412, raw_text=""),
         )
 
         result = _opus_poster(session, submit="publish").post_news_file(
@@ -937,3 +946,128 @@ class TestPostNewsFileOpus:
         assert arg["title"] == "测试标题 [AI翻译]"
         assert arg["opus"]["title"] == "测试标题 [AI翻译]"
         assert arg["summary"] == "你好世界"
+
+
+# ── 发布报错后的回查 ─────────────────────────────────
+
+def _article_list(*articles, code=0):
+    return FakeResponse({"code": code, "message": "0", "artlist": {"articles": list(articles)}})
+
+
+def _article(article_id=54296592, title="测试标题 [AI翻译]", state=-2, ctime=None, **extra):
+    record = {
+        "id": article_id, "title": title, "state": state,
+        "ctime": int(time.time()) if ctime is None else ctime,
+        "publish_time": 0, "view_url": "", "edit_url": "",
+    }
+    record.update(extra)
+    return record
+
+
+class TestPublishRecovery:
+    """发布接口「先建稿件、再回结果」：返回 -504 时稿件可能已经生成（2026-12-09 真机）。
+
+    只按 code 判失败会让日志误报「投稿失败」，本地也不记账，下次 --post-only 会再发一篇
+    重复的。所以发布报错后先回查创作中心稿件列表，确认生成了才算成功。
+    """
+
+    def _post_opus_with(self, session, tmp_path):
+        json_path, opus_path = _write_opus_article(tmp_path)
+        return _opus_poster(session, submit="publish").post_news_file(
+            "news_x", str(json_path), str(opus_path)
+        )
+
+    def test_pending_article_after_error_counts_as_published(self, cookies, tmp_path):
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(
+                edit_url="https://member.bilibili.com/article-text/mobile?aid=54296592&dyn_id=1279693966990639129&type=3",
+            )),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is True
+        assert result["pending_review"] is True
+        assert result["state_desc"] == "待审核"
+        assert result["cv_id"] == 54296592
+        # 待审核时 view_url 是空的，用 edit_url 里的 dyn_id 拼出对外地址
+        assert result["url"] == "https://www.bilibili.com/opus/1279693966990639129"
+
+    def test_live_article_uses_view_url(self, cookies, tmp_path):
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(state=0, view_url="https://www.bilibili.com/read/cv54296592")),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is True
+        assert result["pending_review"] is False
+        assert result["url"] == "https://www.bilibili.com/read/cv54296592"
+
+    def test_old_same_title_article_not_matched(self, cookies, tmp_path):
+        """几个月前的同名文章不算「这次发出去的」。"""
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(ctime=int(time.time()) - 30 * 86400)),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is False
+        assert "-504" in result["error"]
+
+    def test_different_title_not_matched(self, cookies, tmp_path):
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(title="别的文章")),
+        )
+
+        assert self._post_opus_with(session, tmp_path)["ok"] is False
+
+    def test_rejected_article_not_counted(self, cookies, tmp_path):
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(state=-1)),
+        )
+
+        assert self._post_opus_with(session, tmp_path)["ok"] is False
+
+    def test_lookup_failure_falls_back_to_failure(self, cookies, tmp_path):
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            err(-352, "-352"),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is False
+        assert "-504" in result["error"]
+
+    def test_html_submit_error_also_verified(self, cookies, tmp_path):
+        """老接口（renderer=html）的 submit 报错走同一套回查。"""
+        json_path, html_path = _write_article(tmp_path)
+        session = FakeSession(DRAFT_OK, err(-504, "-504"), _article_list(_article()))
+
+        result = make_poster(session, submit="publish").post_news_file(
+            "news_x", str(json_path), str(html_path)
+        )
+
+        assert result["ok"] is True
+        assert result["pending_review"] is True
+
+    def test_error_hints_for_known_codes(self, cookies):
+        """37124 = 专栏内容超 10 万字：日志里要直接看懂，而不是只有一串数字。"""
+        session = FakeSession(DRAFT_OK, err(37124, "专栏内容不可超过10万字"), _article_list())
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is False
+        assert "10 万字" in result["error"]

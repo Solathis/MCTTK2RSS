@@ -309,6 +309,17 @@ class TestRecheck:
         result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
         assert result["pending"] == 1
         assert set(_pending(tmp_path)) == {"news_a"}
+        inbox = tmp_path / "notify" / "inbox"
+        assert not any(path.name.endswith(".tmp") for path in inbox.iterdir())
+
+    def test_symlink_target_is_rejected(self, tmp_path, monkeypatch):
+        inbox = tmp_path / "notify" / "inbox"
+        inbox.mkdir(parents=True)
+        target = inbox / "news_a.txt"
+        target.write_text("旧内容", encoding="utf-8")
+        monkeypatch.setattr(notify.os.path, "islink", lambda path: str(path) == str(target))
+        assert notify.write_inbox(str(inbox), "news_a", "新内容") is False
+        assert target.read_text(encoding="utf-8") == "旧内容"
 
     def test_missing_cookie_skips_list_query(self, tmp_path, monkeypatch):
         config = self._queue(tmp_path)

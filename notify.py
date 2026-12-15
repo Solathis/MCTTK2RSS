@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import secrets
 import time
 
 import requests
@@ -159,18 +161,29 @@ def enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: 
 def write_inbox(inbox_path: str, stem: str, text: str) -> bool:
     """把推送文本原子写入 inbox；已存在视为成功（幂等），失败返回 False。"""
     target = os.path.join(inbox_path, f"{stem}.txt")
+    tmp = ""
     try:
         os.makedirs(inbox_path, exist_ok=True)
+        if os.path.islink(target):
+            log_warning("[通知] inbox 目标是符号链接，拒绝写入: %s", target)
+            return False
         if os.path.isfile(target):
             log_info("[通知] inbox 文件已存在，跳过写入: %s", target)
             return True
-        tmp = os.path.join(inbox_path, f".{stem}.txt.tmp")
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        # 随机临时名 + O_EXCL：共享 inbox 里预先放同名符号链接不能让我们跟着写
+        tmp = os.path.join(inbox_path, f".{stem}.{secrets.token_hex(8)}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         os.replace(tmp, target)
+        tmp = ""
     except OSError as exc:
         log_warning("[通知] 写入 inbox 失败: %s（%s）", target, exc)
         return False
+    finally:
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
     log_info("[通知] ✓ 已写入待推送文本: %s", target)
     return True
 

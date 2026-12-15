@@ -165,6 +165,30 @@ class TestEnqueue:
         assert entry["submitted_at"] == 5000
         assert not (tmp_path / "notify").exists()
 
+    def test_summary_snapshot_used_after_json_changed(self, tmp_path):
+        """投稿后 JSON 摘要被改过，通知仍用投稿时读到的快照，不混用新旧版本。"""
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path, summary="旧摘要")
+        outcome = _outcome(summary_source={"translated_summary": "旧摘要", "blocks": []})
+        meta = json.loads((tmp_path / "news_a.json").read_text(encoding="utf-8"))
+        meta["translated_summary"] = "新摘要"
+        (tmp_path / "news_a.json").write_text(
+            json.dumps(meta, ensure_ascii=False), encoding="utf-8"
+        )
+        assert notify.enqueue_bili_notification(
+            config, "news_a", json_path, outcome, now=5000
+        ) is True
+        assert _pending(tmp_path)["news_a"]["summary"] == "旧摘要"
+
+    def test_summary_snapshot_respects_notify_limit(self, tmp_path):
+        config = _config(tmp_path, summary_max_chars=3)
+        json_path = _write_article(tmp_path, summary="旧摘要")
+        outcome = _outcome(summary_source={"translated_summary": "旧摘要内容", "blocks": []})
+        assert notify.enqueue_bili_notification(
+            config, "news_a", json_path, outcome, now=5000
+        ) is True
+        assert _pending(tmp_path)["news_a"]["summary"] == "旧摘要"
+
     def test_summary_falls_back_to_body_when_translated_summary_missing(self, tmp_path):
         config = _config(tmp_path)
         json_path = _write_article(

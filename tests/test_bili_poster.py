@@ -568,6 +568,13 @@ class TestPostNewsFile:
         assert payload["summary"] == "你好世界"  # 图片块不参与摘要
         assert "本文由 AI 翻译" in payload["content"]
         assert result["stem"] == "news_x"
+        assert result["summary_source"] == {
+            "translated_summary": "",
+            "blocks": [
+                {"type": "p", "translated_text": "你好世界", "source_text": "Hello"},
+                {"type": "img", "translated_text": "", "source_text": ""},
+            ],
+        }
         assert result["images"] == {"uploaded": 0, "dropped": 0}
 
     def test_title_truncated_keeping_suffix(self, cookies, tmp_path):
@@ -894,6 +901,10 @@ class TestPostNewsFileOpus:
         assert result["submit_mode"] == "draft"
         assert result["stem"] == "news_x"
         assert "aid=7" in result["edit_url"]
+        assert result["summary_source"] == {
+            "translated_summary": "",
+            "blocks": [{"type": "p", "translated_text": "你好世界", "source_text": "Hello"}],
+        }
         assert result["images"] == {"uploaded": 0, "dropped": 0}
         assert [call[1] for call in session.calls] == [bili_poster.DRAFT_OPUS_URL]
 

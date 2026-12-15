@@ -504,6 +504,22 @@ def build_summary(data: dict, limit: int) -> str:
     return summary[:limit]
 
 
+def _summary_snapshot(data: dict) -> dict:
+    """只保留生成摘要所需的字段，作为投稿时读到的那份 JSON 快照随结果返回。"""
+    return {
+        "translated_summary": data.get("translated_summary") or "",
+        "blocks": [
+            {
+                "type": block.get("type"),
+                "translated_text": block.get("translated_text"),
+                "source_text": block.get("source_text"),
+            }
+            for block in (data.get("blocks") or [])
+            if isinstance(block, dict)
+        ],
+    }
+
+
 # ── 发帖器 ───────────────────────────────────────────
 
 class BilibiliPoster:
@@ -902,6 +918,7 @@ class BilibiliPoster:
             "edit_url": "",
             "submit_mode": self.submit_mode,
             "identity_confirmed": False,
+            "summary_source": None,
             "error": None,
         }
         try:
@@ -1001,6 +1018,7 @@ class BilibiliPoster:
             "edit_url": "",
             "submit_mode": self.submit_mode,
             "identity_confirmed": False,
+            "summary_source": None,
             "error": None,
         }
 
@@ -1036,6 +1054,7 @@ class BilibiliPoster:
 
         cover_url = self._upload_cover(cover_path)
         result = self.publish(title, content, summary=summary, cover_url=cover_url)
+        result["summary_source"] = _summary_snapshot(meta)
         result["images"] = {"uploaded": uploaded, "dropped": dropped}
         result["cover_url"] = cover_url
         return result
@@ -1182,6 +1201,7 @@ class BilibiliPoster:
         title = self._article_title(meta, json_path)
         summary = self._build_summary(meta, int(self.cfg.get("summary_max_chars") or 0))
         result = self._empty_result(title)
+        result["summary_source"] = _summary_snapshot(meta)
 
         paragraphs, uploaded, dropped = self.rehost_opus_images(paragraphs)
         log_info("[B站] 正文图片: 重托管 %d 张，丢弃 %d 张", uploaded, dropped)

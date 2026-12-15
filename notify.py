@@ -133,21 +133,26 @@ def enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: 
         log_warning("[通知] 投稿结果缺少稿件编号与链接，无法确认身份，未登记推送: %s", stem)
         return False
 
-    try:
-        with open(json_path, encoding="utf-8") as f:
-            meta = json.load(f)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-        log_warning("[通知] 读取文章 JSON 失败，未登记推送: %s（%s）", json_path, exc)
-        return False
-    if not isinstance(meta, dict):
-        log_warning("[通知] 文章 JSON 不是对象，未登记推送: %s", json_path)
-        return False
-
-    title = str(outcome.get("title") or meta.get("translated_title") or meta.get("title") or "").strip()
-    if not title:
-        log_warning("[通知] 文章缺少标题，未登记推送: %s", stem)
-        return False
-    summary = build_summary(meta, _summary_limit(config))
+    title = str(outcome.get("title") or "").strip()
+    snapshot = outcome.get("summary_source")
+    if title and isinstance(snapshot, dict):
+        # 用投稿器读到的那份 JSON 快照生成摘要，避免投稿后编辑 JSON 造成新旧内容混用
+        summary = build_summary(snapshot, _summary_limit(config))
+    else:
+        try:
+            with open(json_path, encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            log_warning("[通知] 读取文章 JSON 失败，未登记推送: %s（%s）", json_path, exc)
+            return False
+        if not isinstance(meta, dict):
+            log_warning("[通知] 文章 JSON 不是对象，未登记推送: %s", json_path)
+            return False
+        title = title or str(meta.get("translated_title") or meta.get("title") or "").strip()
+        if not title:
+            log_warning("[通知] 文章缺少标题，未登记推送: %s", stem)
+            return False
+        summary = build_summary(meta, _summary_limit(config))
     save_dir = _save_dir(config)
     pending = load_pending(save_dir)
     if pending is None:

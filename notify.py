@@ -226,7 +226,11 @@ def _match_article(entry: dict, articles: list) -> dict | None:
         ]
     if not candidates:
         return None
-    return max(candidates, key=lambda article: int(article.get("created") or 0))
+    if len(candidates) > 1:
+        log_warning("[通知] 同标题稿件有 %d 篇落在时间窗内，无法确认是哪一篇，保留待审核: %s",
+                    len(candidates), title)
+        return None
+    return candidates[0]
 
 
 def recheck_pending(config: dict, *, poster=None) -> dict:

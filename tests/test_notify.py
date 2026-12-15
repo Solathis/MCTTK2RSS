@@ -240,6 +240,19 @@ class TestRecheck:
         assert result["queued"] == 1
         assert _pending(tmp_path) == {}
 
+    def test_ambiguous_same_title_candidates_stay_pending(self, tmp_path):
+        """同标题有多个候选时不能猜，错认会把另一篇的状态或链接推出去。"""
+        config = self._queue(tmp_path, cv_id=None, url="")
+        poster = FakePoster([
+            _article(id=901, title="发布标题", state=0, created=5100),
+            _article(id=902, title="发布标题", state=0, created=5200),
+        ])
+        result = notify.recheck_pending(config, poster=poster)
+        assert result["queued"] == 0
+        assert result["pending"] == 1
+        assert set(_pending(tmp_path)) == {"news_a"}
+        assert not (tmp_path / "notify").exists()
+
     def test_matches_opus_url_by_dyn_id_in_edit_url(self, tmp_path):
         config = self._queue(tmp_path, cv_id=None, url="https://www.bilibili.com/opus/999")
         poster = FakePoster([_article(

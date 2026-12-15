@@ -3,6 +3,7 @@
 全程不联网：稿件列表用假发帖器，文件系统用 tmp_path。
 """
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -348,3 +349,20 @@ class TestMainRecheckHook:
         monkeypatch.setattr(notify, "recheck_pending", lambda cfg: calls.append(cfg) or {})
         main._run_notify_recheck(config)
         assert calls == [config]
+
+    @pytest.mark.parametrize(
+        ("publish", "dry_run", "scrape_only", "expected"),
+        [
+            ("all", False, False, True),
+            ("bilibili", False, False, True),
+            ("mcbbs", False, False, True),
+            ("none", False, False, False),
+            ("all", True, False, False),
+            ("all", False, True, False),
+        ],
+    )
+    def test_should_run_notify_recheck(self, publish, dry_run, scrape_only, expected):
+        import main
+
+        args = SimpleNamespace(publish=publish, dry_run=dry_run, scrape_only=scrape_only)
+        assert main._should_run_notify_recheck(args) is expected

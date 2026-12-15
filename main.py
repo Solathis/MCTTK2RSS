@@ -1208,6 +1208,11 @@ def run_post_only_bili(config: dict, backfill: bool = False) -> dict:
     return result
 
 
+def _should_run_notify_recheck(args) -> bool:
+    """通知回查不该被 --publish mcbbs 跳过；只排除不产生推送的模式。"""
+    return not args.dry_run and not args.scrape_only and args.publish != "none"
+
+
 def _run_notify_recheck(config: dict) -> None:
     """回查上一轮待审核的 B站稿件；确认发布后写入 pushrelay 的 inbox。"""
     if not notify.is_enabled(config):
@@ -1388,7 +1393,7 @@ def main():
             sys.exit(1)
 
     # 通知回查放在本轮投稿之前：本轮新投稿只登记待审核，下一轮这里确认通过后才推送
-    if not args.dry_run and not args.scrape_only and args.publish in ("all", "bilibili"):
+    if _should_run_notify_recheck(args):
         _run_notify_recheck(config)
 
     stats = {"found": 0, "new": 0, "processed": 0, "posted": 0, "post_failed": 0,

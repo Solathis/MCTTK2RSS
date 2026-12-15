@@ -247,6 +247,26 @@ class TestRecheck:
         assert result["pending"] == 1
         assert set(_pending(tmp_path)) == {"news_a"}
 
+    @pytest.mark.parametrize(
+        ("cv_id", "url"),
+        [
+            (123, "https://www.bilibili.com/opus/999"),
+            (None, "https://www.bilibili.com/opus/999"),
+        ],
+    )
+    def test_known_identity_not_found_does_not_fall_back_to_title(self, tmp_path, cv_id, url):
+        """已有 cv_id 或 URL 却查不到时保留队列，不能拿同标题的另一篇认领。"""
+        config = self._queue(tmp_path, cv_id=cv_id, url=url)
+        poster = FakePoster([_article(
+            id=124, title="发布标题", state=0, created=5100,
+            url="https://www.bilibili.com/opus/777",
+        )])
+        result = notify.recheck_pending(config, poster=poster)
+        assert result["queued"] == 0
+        assert result["pending"] == 1
+        assert set(_pending(tmp_path)) == {"news_a"}
+        assert not (tmp_path / "notify").exists()
+
     def test_matches_by_title_and_time_when_no_cv_id_or_url(self, tmp_path):
         config = self._queue(tmp_path, cv_id=None, url="")
         poster = FakePoster([_article(id=900, title="发布标题", state=0, created=5100)])

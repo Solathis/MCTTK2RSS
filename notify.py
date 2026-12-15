@@ -221,7 +221,11 @@ def _url_matches(stored_url: str, article: dict) -> bool:
 
 
 def _match_article(entry: dict, articles: list) -> dict | None:
-    """按 cv_id、已记录的 URL 或标题+时间窗在稿件列表里认领这篇文章。"""
+    """按 cv_id、已记录的 URL 或标题+时间窗在稿件列表里认领这篇文章。
+
+    已有可靠身份（cv_id 或 URL）却在本次列表里没匹配上时保留待审核，不能退回标题
+    去认领别的稿件：同标题 + 时间窗无法证明是同一篇，认错会推错状态或链接。
+    """
     cv_id = entry.get("cv_id")
     if cv_id:
         for article in articles:
@@ -233,6 +237,9 @@ def _match_article(entry: dict, articles: list) -> dict | None:
         for article in articles:
             if _url_matches(stored_url, article):
                 return article
+
+    if cv_id or stored_url:
+        return None
 
     title = str(entry.get("title") or "").strip()
     if not title:

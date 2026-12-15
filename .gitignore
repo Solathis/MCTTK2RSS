@@ -9,6 +9,9 @@ output/*.webp
 output/*.json
 # 专栏 HTML 产物与 tools/preview_bili_html.py 生成的预览页
 output/*.html
+# pushrelay 共享目录（inbox/sent/failed）与通知待审核队列，属于部署运行期数据
+output/notify/
+output/.notify_pending.json
 
 # 运行期状态文件一律不入库：它们属于具体部署的 output 卷，入库只会让工作区永远 dirty，
 # 而且仓库里那份必然是过期快照（曾经靠一个自动提交的 workflow 同步，那个 workflow 已停用）。

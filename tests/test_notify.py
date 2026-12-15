@@ -1,0 +1,300 @@
+"""test_notify.py — B站专栏审核通过后的 pushrelay 群推送文本与待审核队列。
+
+全程不联网：稿件列表用假发帖器，文件系统用 tmp_path。
+"""
+import json
+
+import pytest
+
+import notify
+from bili import poster as bili_poster
+
+
+def _config(tmp_path, **overrides):
+    notify_cfg = {"enabled": True, "inbox_dir": "notify/inbox", "summary_max_chars": 200}
+    notify_cfg.update(overrides)
+    return {
+        "output": {"save_dir": str(tmp_path)},
+        "notify": notify_cfg,
+        "bilibili": {"cookie_file": ""},
+        "http": {},
+    }
+
+
+def _write_article(tmp_path, stem="news_a", *, title="标题", summary="摘要", blocks=None):
+    meta = {"title": "Source title", "translated_title": title}
+    if summary is not None:
+        meta["translated_summary"] = summary
+    if blocks is not None:
+        meta["blocks"] = blocks
+    path = tmp_path / f"{stem}.json"
+    path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return str(path)
+
+
+def _outcome(**overrides):
+    data = {
+        "ok": True,
+        "submit_mode": "publish",
+        "title": "发布标题",
+        "cv_id": 123,
+        "url": "https://www.bilibili.com/opus/999",
+        "pending_review": False,
+    }
+    data.update(overrides)
+    return data
+
+
+def _pending(tmp_path):
+    path = tmp_path / ".notify_pending.json"
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class FakePoster:
+    def __init__(self, articles=None, error=None):
+        self.articles = articles or []
+        self.error = error
+
+    def list_articles(self, **_kwargs):
+        if self.error:
+            raise self.error
+        return self.articles
+
+
+def _article(**overrides):
+    data = {
+        "id": 123,
+        "title": "发布标题",
+        "state": 0,
+        "state_desc": "已发布",
+        "url": "https://www.bilibili.com/opus/999",
+        "created": 1000,
+        "edit_url": "",
+        "view_url": "",
+    }
+    data.update(overrides)
+    return data
+
+
+class TestMessageFormat:
+    def test_build_message_matches_tested_sample(self):
+        text = notify.build_message(
+            "Minecraft: 基岩版 26.70 更新日志",
+            "基岩版 26.70《至深寒意》上线：新增冰封洞穴生物群系。",
+            "https://www.bilibili.com/opus/1279693816615403525",
+        )
+        assert text == (
+            "【B站专栏更新】\n"
+            "Minecraft: 基岩版 26.70 更新日志\n\n"
+            "基岩版 26.70《至深寒意》上线：新增冰封洞穴生物群系。\n\n"
+            "bilibili.com/opus/1279693816615403525"
+        )
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("https://www.bilibili.com/opus/123", "bilibili.com/opus/123"),
+            ("http://bilibili.com/read/cv456", "bilibili.com/read/cv456"),
+            ("https://www.bilibili.com/opus/123?spm=1#anchor", "bilibili.com/opus/123"),
+            ("", ""),
+        ],
+    )
+    def test_short_url_strips_scheme_and_query(self, raw, expected):
+        assert notify.short_url(raw) == expected
+
+    def test_build_message_without_link_or_summary(self):
+        assert notify.build_message("标题", "", "") == "【B站专栏更新】\n标题"
+
+
+class TestEnqueue:
+    def test_disabled_does_nothing(self, tmp_path):
+        config = _config(tmp_path, enabled=False)
+        json_path = _write_article(tmp_path)
+        assert notify.enqueue_bili_notification(config, "news_a", json_path, _outcome()) is False
+        assert _pending(tmp_path) == {}
+
+    def test_draft_is_not_queued(self, tmp_path):
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        outcome = _outcome(submit_mode="draft", url=None)
+        assert notify.enqueue_bili_notification(config, "news_a", json_path, outcome) is False
+        assert _pending(tmp_path) == {}
+
+    def test_failed_publish_is_not_queued(self, tmp_path):
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        assert notify.enqueue_bili_notification(
+            config, "news_a", json_path, _outcome(ok=False)
+        ) is False
+        assert _pending(tmp_path) == {}
+
+    def test_success_registers_pending_without_writing_inbox(self, tmp_path):
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        assert notify.enqueue_bili_notification(
+            config, "news_a", json_path, _outcome(), now=5000
+        ) is True
+
+        pending = _pending(tmp_path)
+        assert set(pending) == {"news_a"}
+        entry = pending["news_a"]
+        assert entry["title"] == "发布标题"
+        assert entry["summary"] == "摘要"
+        assert entry["cv_id"] == 123
+        assert entry["url"] == "https://www.bilibili.com/opus/999"
+        assert entry["submitted_at"] == 5000
+        assert not (tmp_path / "notify").exists()
+
+    def test_summary_falls_back_to_body_when_translated_summary_missing(self, tmp_path):
+        config = _config(tmp_path)
+        json_path = _write_article(
+            tmp_path, summary=None,
+            blocks=[{"type": "p", "source_text": "Hello", "translated_text": "你好", "meta": {}}],
+        )
+        assert notify.enqueue_bili_notification(
+            config, "news_a", json_path, _outcome(title=""), now=1
+        ) is True
+        entry = _pending(tmp_path)["news_a"]
+        assert entry["title"] == "标题"
+        assert entry["summary"] == "你好"
+
+    def test_missing_json_is_not_queued(self, tmp_path):
+        config = _config(tmp_path)
+        missing = str(tmp_path / "missing.json")
+        assert notify.enqueue_bili_notification(
+            config, "news_a", missing, _outcome()
+        ) is False
+        assert _pending(tmp_path) == {}
+
+
+class TestRecheck:
+    def _queue(self, tmp_path, **entry_overrides):
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        notify.enqueue_bili_notification(config, "news_a", json_path, _outcome(), now=5000)
+        pending = _pending(tmp_path)
+        pending["news_a"].update(entry_overrides)
+        (tmp_path / ".notify_pending.json").write_text(
+            json.dumps(pending, ensure_ascii=False), encoding="utf-8"
+        )
+        return config
+
+    def test_approved_writes_inbox_and_clears_pending(self, tmp_path):
+        config = self._queue(tmp_path)
+        poster = FakePoster([_article(state=0, url="https://www.bilibili.com/opus/777")])
+        result = notify.recheck_pending(config, poster=poster)
+
+        assert result == {"checked": 1, "queued": 1, "pending": 0, "dropped": 0}
+        inbox_file = tmp_path / "notify" / "inbox" / "news_a.txt"
+        assert inbox_file.read_text(encoding="utf-8") == (
+            "【B站专栏更新】\n发布标题\n\n摘要\n\nbilibili.com/opus/777"
+        )
+        assert _pending(tmp_path) == {}
+
+    def test_state_1_also_counts_as_published(self, tmp_path):
+        config = self._queue(tmp_path)
+        poster = FakePoster([_article(state=1)])
+        result = notify.recheck_pending(config, poster=poster)
+        assert result["queued"] == 1
+        assert (tmp_path / "notify" / "inbox" / "news_a.txt").is_file()
+
+    def test_pending_review_keeps_entry_without_inbox(self, tmp_path):
+        config = self._queue(tmp_path)
+        poster = FakePoster([_article(state=-2, state_desc="待审核")])
+        result = notify.recheck_pending(config, poster=poster)
+        assert result == {"checked": 1, "queued": 0, "pending": 1, "dropped": 0}
+        assert set(_pending(tmp_path)) == {"news_a"}
+        assert not (tmp_path / "notify").exists()
+
+    def test_rejected_and_deleted_are_dropped_without_inbox(self, tmp_path):
+        for state in (-1, -4):
+            config = self._queue(tmp_path)
+            poster = FakePoster([_article(state=state, state_desc="未通过")])
+            result = notify.recheck_pending(config, poster=poster)
+            assert result["dropped"] == 1
+            assert result["pending"] == 0
+            assert _pending(tmp_path) == {}
+            assert not (tmp_path / "notify").exists()
+
+    def test_not_found_keeps_entry(self, tmp_path):
+        config = self._queue(tmp_path)
+        poster = FakePoster([_article(id=999, title="别的文章", state=1,
+                                      url="https://www.bilibili.com/opus/111")])
+        result = notify.recheck_pending(config, poster=poster)
+        assert result["pending"] == 1
+        assert set(_pending(tmp_path)) == {"news_a"}
+
+    def test_list_error_keeps_entry(self, tmp_path):
+        config = self._queue(tmp_path)
+        poster = FakePoster(error=bili_poster.BiliError("列表接口失败"))
+        result = notify.recheck_pending(config, poster=poster)
+        assert result["pending"] == 1
+        assert set(_pending(tmp_path)) == {"news_a"}
+
+    def test_matches_by_title_and_time_when_no_cv_id_or_url(self, tmp_path):
+        config = self._queue(tmp_path, cv_id=None, url="")
+        poster = FakePoster([_article(id=900, title="发布标题", state=0, created=5100)])
+        result = notify.recheck_pending(config, poster=poster)
+        assert result["queued"] == 1
+        assert _pending(tmp_path) == {}
+
+    def test_matches_opus_url_by_dyn_id_in_edit_url(self, tmp_path):
+        config = self._queue(tmp_path, cv_id=None, url="https://www.bilibili.com/opus/999")
+        poster = FakePoster([_article(
+            id=1, title="别的标题", state=0, url="https://www.bilibili.com/opus/888",
+            edit_url="https://member.bilibili.com/article?dyn_id=999", view_url="",
+        )])
+        result = notify.recheck_pending(config, poster=poster)
+        assert result["queued"] == 1
+
+    def test_existing_inbox_file_is_not_overwritten(self, tmp_path):
+        config = self._queue(tmp_path)
+        inbox = tmp_path / "notify" / "inbox"
+        inbox.mkdir(parents=True)
+        target = inbox / "news_a.txt"
+        target.write_text("旧内容", encoding="utf-8")
+        result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
+        assert result["queued"] == 1
+        assert target.read_text(encoding="utf-8") == "旧内容"
+        assert _pending(tmp_path) == {}
+
+    def test_inbox_write_failure_keeps_pending(self, tmp_path, monkeypatch):
+        config = self._queue(tmp_path)
+
+        def boom(*_args):
+            raise OSError("磁盘满")
+
+        monkeypatch.setattr(notify.os, "replace", boom)
+        result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
+        assert result["pending"] == 1
+        assert set(_pending(tmp_path)) == {"news_a"}
+
+    def test_missing_cookie_skips_list_query(self, tmp_path, monkeypatch):
+        config = self._queue(tmp_path)
+        monkeypatch.delenv("BILI_SESSDATA", raising=False)
+        monkeypatch.delenv("BILI_JCT", raising=False)
+        result = notify.recheck_pending(config)
+        assert result == {"checked": 1, "queued": 0, "pending": 1, "dropped": 0}
+        assert set(_pending(tmp_path)) == {"news_a"}
+
+
+class TestMainRecheckHook:
+    def test_recheck_skipped_without_pending(self, tmp_path, monkeypatch):
+        import main
+
+        calls = []
+        monkeypatch.setattr(notify, "recheck_pending", lambda config: calls.append(config))
+        main._run_notify_recheck(_config(tmp_path))
+        assert calls == []
+
+    def test_recheck_called_with_pending(self, tmp_path, monkeypatch):
+        import main
+
+        config = _config(tmp_path)
+        (tmp_path / ".notify_pending.json").write_text('{"news_a": {"title": "t"}}', encoding="utf-8")
+        calls = []
+        monkeypatch.setattr(notify, "recheck_pending", lambda cfg: calls.append(cfg) or {})
+        main._run_notify_recheck(config)
+        assert calls == [config]

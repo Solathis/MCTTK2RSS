@@ -71,6 +71,7 @@ MCTTK/
 │   ├── html.py                # 渲染器①：老接口的 HTML 正文（真机验证过的路径）
 │   └── opus.py                # 渲染器②：新版编辑器的 eva3 段落正文
 ├── utils.py                   # 公共工具：路径常量、MODULE_TYPE_MAP、classify_article_type
+├── notify.py                  # pushrelay 群推送：待审核队列与 inbox 文本生成
 ├── log_setup.py               # 日志配置（按天分文件、stdout 落盘、保留天数）
 ├── scheduler.py               # 定时调度器（默认每小时运行一次）
 ├── config/                    # 配置目录
@@ -95,6 +96,8 @@ MCTTK/
 │   ├── .posted.json           # MCBBS 发布状态
 │   ├── .posted_bili.json      # B站专栏投稿状态
 │   ├── .mcbbs_threads.json    # MCBBS 帖子记录（tid / 高亮 / 审核状态）
+│   ├── .notify_pending.json   # 待审核确认的群推送队列
+│   ├── notify/                # pushrelay 共享目录（inbox/sent/failed，不入库）
 │   ├── news_*.json            # 翻译后的文章数据
 │   ├── news_*.txt             # BBCode 格式（用于 MCBBS）
 │   ├── news_*.md              # Markdown 格式
@@ -325,6 +328,7 @@ python converter.py news.json --markdown-only
   - `find_recent_article(title)` — 只读回查创作中心稿件列表（标题 + 最近 15 分钟），
     发布接口报错时用来判断「稿件到底生成没有」：`create/opus` 会先建稿件再回结果，
     实测返回 `-504` 时稿件已经进待审核
+  - `list_articles()` — 读取创作中心稿件列表，供 `notify.py` 回查审核状态与对外地址
   - `upload_bfs_image(data)` / `rehost_opus_images(paragraphs)` — 段模型正文图片上传（带宽高体积）
   - `post_news_file(stem, json, content_path, cover_path)` — 单篇完整投稿，按 `renderer` 分派
 - `load_cookies(cfg)` — 取登录凭据：环境变量优先于 `config/bili_cookies.json`

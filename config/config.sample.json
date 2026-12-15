@@ -212,5 +212,10 @@
     "ai_notice": "",
     "interval_seconds": 20,
     "max_per_run": 3
+  },
+  "notify": {
+    "enabled": false,
+    "inbox_dir": "notify/inbox",
+    "summary_max_chars": 200
   }
 }

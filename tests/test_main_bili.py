@@ -666,6 +666,44 @@ class TestBiliCredentials:
         assert result["success"] == 1
 
 
+# ── 群推送待审核队列 ──────────────────────────────────
+
+class TestNotifyQueue:
+    def _config(self, save_dir):
+        config = _make_config(save_dir)
+        config["notify"] = {"enabled": True, "inbox_dir": "notify/inbox", "summary_max_chars": 200}
+        return config
+
+    def test_published_outcome_queues_pending_notify(self, save_dir):
+        item = _write_article(save_dir, "news_a")
+        FakeBiliPoster.default_outcomes = [{**LIVE, "submit_mode": "publish"}]
+
+        result = main.run_post_bili([item], self._config(save_dir))
+
+        assert result["success"] == 1
+        pending = json.loads((save_dir / ".notify_pending.json").read_text(encoding="utf-8"))
+        assert "news_a" in pending
+        assert not (save_dir / "notify").exists()
+
+    def test_draft_outcome_not_queued(self, save_dir):
+        item = _write_article(save_dir, "news_a")
+        FakeBiliPoster.default_outcomes = [{**DRAFT, "submit_mode": "draft"}]
+
+        main.run_post_bili([item], self._config(save_dir))
+
+        assert not (save_dir / ".notify_pending.json").exists()
+
+    def test_review_outcome_queued_for_next_round(self, save_dir):
+        item = _write_article(save_dir, "news_a")
+        FakeBiliPoster.default_outcomes = [{**REVIEW, "submit_mode": "publish", "cv_id": 5}]
+
+        main.run_post_bili([item], self._config(save_dir))
+
+        pending = json.loads((save_dir / ".notify_pending.json").read_text(encoding="utf-8"))
+        assert pending["news_a"]["cv_id"] == 5
+        assert not (save_dir / "notify").exists()
+
+
 # ── 配置摘要 ─────────────────────────────────────────
 
 class TestBiliConfigSummary:

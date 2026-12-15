@@ -477,6 +477,33 @@ def _article_url(article: dict) -> str:
     return f"https://www.bilibili.com/read/cv{article_id}" if article_id else ""
 
 
+def build_summary(data: dict, limit: int) -> str:
+    """摘要取正文前若干字：B站首页列表会显示，纯文本、不带标签。
+
+    有翻译阶段写好的 translated_summary 就直接用它——它才是"这篇讲了什么"；
+    取不到（老 JSON 没重跑翻译）才退回正文开头。
+    """
+    if limit <= 0:
+        return ""
+    lead = re.sub(r"\s+", " ", str(data.get("translated_summary") or "")).strip()
+    if lead:
+        return lead[:limit]
+    parts = []
+    total = 0
+    for block in data.get("blocks") or []:
+        if (block.get("type") or "").lower() in ("img", "pre", "code"):
+            continue
+        text = (block.get("translated_text") or block.get("source_text") or "").strip()
+        if not text:
+            continue
+        parts.append(text)
+        total += len(text)
+        if total >= limit:
+            break
+    summary = re.sub(r"\s+", " ", " ".join(parts)).strip()
+    return summary[:limit]
+
+
 # ── 发帖器 ───────────────────────────────────────────
 
 class BilibiliPoster:
@@ -757,6 +784,38 @@ class BilibiliPoster:
     # 只按 code 判失败会带来两个后果：① 日志误报「投稿失败」，人工以为没发出去；
     # ② 本地不记账，下次 --post-only 会再发一篇重复的。
 
+    def _fetch_article_page(self, pn: int, ps: int = 20) -> list:
+        """读取创作中心稿件列表的一页（只读），返回原始条目。"""
+        resp = self.session.get(
+            ARTICLE_LIST_URL,
+            params={"pn": pn, "ps": ps, "sort": "publish_time", "order": "desc"},
+            timeout=self.timeout, verify=self.verify,
+        )
+        payload = ensure_ok(decode_json(resp, "稿件列表"), "稿件列表")
+        return ((payload.get("artlist") or {}).get("articles")
+                or ((payload.get("data") or {}).get("artlist") or {}).get("articles") or [])
+
+    def list_articles(self, *, max_pages: int = 3, page_size: int = 20) -> list[dict]:
+        """读取创作中心稿件列表，整理成通知确认用的字段（按发布时间倒序）。"""
+        items = []
+        for page in range(1, max_pages + 1):
+            articles = self._fetch_article_page(page, page_size)
+            for article in articles:
+                state = _to_int(article.get("state"))
+                items.append({
+                    "id": _to_int(article.get("id")),
+                    "title": str(article.get("title") or "").strip(),
+                    "state": state,
+                    "state_desc": STATE_TEXT.get(state, "未知" if state is None else str(state)),
+                    "url": _article_url(article),
+                    "created": _to_int(article.get("publish_time")) or _to_int(article.get("ctime")) or 0,
+                    "edit_url": str(article.get("edit_url") or ""),
+                    "view_url": str(article.get("view_url") or ""),
+                })
+            if len(articles) < page_size:
+                break
+        return items
+
     def find_recent_article(self, title: str, *, within_seconds: int = PUBLISH_VERIFY_WINDOW) -> dict | None:
         """在创作中心稿件列表里找刚生成的同名稿件，返回 {id,state,state_desc,url}。
 
@@ -768,15 +827,7 @@ class BilibiliPoster:
         wanted = (title or "").strip()
         if not wanted:
             return None
-        resp = self.session.get(
-            ARTICLE_LIST_URL,
-            params={"pn": 1, "ps": 20, "sort": "publish_time", "order": "desc"},
-            timeout=self.timeout, verify=self.verify,
-        )
-        payload = ensure_ok(decode_json(resp, "稿件列表"), "稿件列表")
-        articles = (payload.get("artlist") or {}).get("articles") or (
-            (payload.get("data") or {}).get("artlist") or {}
-        ).get("articles") or []
+        articles = self._fetch_article_page(1)
         now = int(time.time())
         for article in articles:
             if str(article.get("title") or "").strip() != wanted:
@@ -910,30 +961,7 @@ class BilibiliPoster:
 
     @staticmethod
     def _build_summary(data: dict, limit: int) -> str:
-        """摘要取正文前若干字：B站首页列表会显示，纯文本、不带标签。
-
-        有翻译阶段写好的 translated_summary 就直接用它——它才是"这篇讲了什么"；
-        取不到（老 JSON 没重跑翻译）才退回正文开头。
-        """
-        if limit <= 0:
-            return ""
-        lead = re.sub(r"\s+", " ", str(data.get("translated_summary") or "")).strip()
-        if lead:
-            return lead[:limit]
-        parts = []
-        total = 0
-        for block in data.get("blocks") or []:
-            if (block.get("type") or "").lower() in ("img", "pre", "code"):
-                continue
-            text = (block.get("translated_text") or block.get("source_text") or "").strip()
-            if not text:
-                continue
-            parts.append(text)
-            total += len(text)
-            if total >= limit:
-                break
-        summary = re.sub(r"\s+", " ", " ".join(parts)).strip()
-        return summary[:limit]
+        return build_summary(data, limit)
 
     def _article_title(self, meta: dict, json_path: str) -> str:
         base_title = (meta.get("translated_title") or meta.get("title") or "").strip()

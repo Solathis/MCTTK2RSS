@@ -373,6 +373,9 @@ tail -f "logs/mcttk_$(date +%F).log"
 - 容器启动后由 `scheduler.py` 按 `MCTTK_INTERVAL`（默认 3600 秒 = 1 小时）自动运行 `main.py`，
   并对齐到本地时间整点（启动后第一轮立即执行）
 - `output/` 目录通过 volume 挂载到宿主机，数据持久化
+- 开启 `notify.enabled` 后，审核通过的群推送文本写到 `output/notify/inbox/`（在宿主机就是
+  `MCTTK/output/notify/inbox/`）；pushrelay 容器把同一目录挂到 `/notify`，由它自己的 crontab
+  扫描发送。目标群与凭据只在 pushrelay 侧，不需要给 MCTTK 额外挂卷
 - `logs/` 目录通过 volume 挂载到宿主机，日志持久化（每天一个文件，默认保留 90 天）
 - `config/` 与 `glossary/` 以只读方式挂载，修改宿主机文件后重启容器即可生效
 - 自动词表（`glossary/glossary.auto.json` / `glossary/glossary.auto.index.json`）以只读方式挂载，
@@ -387,8 +390,9 @@ tail -f "logs/mcttk_$(date +%F).log"
   记为「已投稿」，一篇都不投；之后只投新翻译的文章。想补投历史，先删掉（或清空成 `[]`）
   `output/.posted_bili.json`，再在宿主机跑
   `docker exec mcttk-scraper python main.py --post-only --publish bilibili --bili-backfill`
-- 状态文件 `output/.state.json`、`output/.posted.json` 和 `output/.posted_bili.json`
-  持久化保存在宿主机
+- 状态文件 `output/.state.json`、`output/.posted.json`、`output/.posted_bili.json`
+  与通知队列 `output/.notify_pending.json` 持久化保存在宿主机；`output/notify/` 是 pushrelay
+  的共享目录（inbox/sent/failed），备份 `output/` 时一并带走
 - 删除 `output/.state.json` 会导致重新处理所有新闻，谨慎操作
 - 环境变量优先级高于 `config.json`，敏感信息建议通过环境变量传入
 - 日志文件保存在 `logs/` 目录，格式为 `mcttk_YYYY-MM-DD.log`，默认保留 90 天

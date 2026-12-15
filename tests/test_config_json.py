@@ -244,11 +244,17 @@ class TestConfigStructure:
             assert list(source["keep_bilingual_headings"]) == list(KEEP_BILINGUAL_HEADINGS)
 
     def test_notify_structure(self, config):
-        assert "notify" in config, "缺少顶级键 notify（pushrelay 群推送配置）"
+        """notify 是带默认值的可选段，本地 config.json 允许缺省或只写想改的键。"""
+        if "notify" not in config:
+            return
         notify_cfg = config["notify"]
-        assert isinstance(notify_cfg.get("enabled"), bool)
-        assert isinstance(notify_cfg.get("inbox_dir"), str) and notify_cfg["inbox_dir"]
-        assert isinstance(notify_cfg.get("summary_max_chars"), int) and notify_cfg["summary_max_chars"] > 0
+        assert isinstance(notify_cfg, dict)
+        if "enabled" in notify_cfg:
+            assert isinstance(notify_cfg["enabled"], bool)
+        if "inbox_dir" in notify_cfg:
+            assert isinstance(notify_cfg["inbox_dir"], str) and notify_cfg["inbox_dir"]
+        if "summary_max_chars" in notify_cfg:
+            assert isinstance(notify_cfg["summary_max_chars"], int) and notify_cfg["summary_max_chars"] > 0
 
     def test_feedback_site_structure(self, config):
         if "feedback_site" not in config:

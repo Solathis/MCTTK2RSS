@@ -287,7 +287,7 @@ bilibili.com/opus/1279693816615403525
 链接去掉协议头与 `www.`（实测 QQ 主动消息带 `http://` / `https://` 可能被拒）。MCTTK 只负责写
 `output/notify/inbox/`，目标群、凭据、发送节奏都由 pushrelay 侧配置：pushrelay 容器需要把
 `MCTTK/output/notify` 挂到 `/notify`，并在自己的 `jobs.json` 加一条 `"type": "inbox"` 任务。
-`--bili-backfill` 补投的历史文章同样会经过这一审核确认队列。
+`--bili-backfill` 补投的历史文章同样会经过这一审核确认队列。`--publish` 只限制本轮投稿目标，不限制通知回查：只要 `notify.enabled` 为 true 且队列里还有待审核条目，`--publish mcbbs` 也会用 B站 cookie 回查并写入 B站群推送文本（`bilibili.enabled: false` 同样不阻止回查）。只想暂停群推送、保留 MCBBS 投稿时，把 `notify.enabled` 设为 false。
 
 也可以通过 `.env` 文件或环境变量传入敏感信息（优先级高于 config.json）：
 
@@ -325,8 +325,10 @@ python main.py --publish bilibili
 # 把 B站专栏里积压的历史文章补投出去（跳过首次基线，配合 --post-only）
 python main.py --post-only --publish bilibili --bili-backfill
 
-# 只投 MCBBS / 完全不发布
+# 只投 MCBBS（启用 notify 时仍会回查并写入 B站通知；仅暂停通知请设 notify.enabled=false）
 python main.py --publish mcbbs
+
+# 完全不发布
 python main.py --publish none
 
 # 发布时跳过图片上传 / JSON 附件（只对 MCBBS 生效）

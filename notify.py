@@ -231,6 +231,12 @@ def _url_matches(stored_url: str, article: dict) -> bool:
     )
 
 
+def _still_current(save_dir: str, stem: str, entry: dict) -> bool:
+    """交付或丢弃前确认队列里仍是同一条记录，避免把已被替换的稿件实例交出去。"""
+    current = load_pending(save_dir)
+    return current is not None and current.get(stem) == entry
+
+
 def _match_article(entry: dict, articles: list) -> dict | None:
     """只在稿件列表里精确匹配队列条目记录的 cv_id 或 URL；认不出就保留待审核。
 
@@ -280,19 +286,27 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
         result["pending"] = len(pending)
         return result
 
+    # 列表请求可能耗时数秒，期间其它进程可能登记或替换同 stem 的条目；
+    # 处理前重新读取队列，避免用旧快照交付已被替换的稿件或覆盖新登记。
+    pending = load_pending(save_dir)
+    if not pending:
+        return result  # 空队列或读取失败（已告警）：都不更新队列文件
+    result["checked"] = len(pending)
+
     inbox = inbox_dir(config)
-    remaining = {}
-    changed = False
+    resolved: set[str] = set()
     for stem, entry in pending.items():
         if not isinstance(entry, dict):
+            if not _still_current(save_dir, stem, entry):
+                log_warning("[通知] 待审核条目已被更新，跳过本次处理: %s", stem)
+                continue
             log_warning("[通知] 待审核队列条目格式异常，丢弃: %s", stem)
-            changed = True
+            resolved.add(stem)
             result["dropped"] += 1
             continue
 
         article = _match_article(entry, articles)
         if article is None:
-            remaining[stem] = entry
             continue
 
         state = article.get("state")
@@ -300,33 +314,46 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
             url = article.get("url") or entry.get("url") or ""
             if not url:
                 log_warning("[通知] 稿件已发布但拿不到链接，保留到下轮: %s", stem)
-                remaining[stem] = entry
+                continue
+            if not _still_current(save_dir, stem, entry):
+                log_warning("[通知] 待审核条目已被更新，跳过本次交付: %s", stem)
                 continue
             text = build_message(entry.get("title"), entry.get("summary"), url)
             if write_inbox(inbox, stem, text):
-                changed = True
+                resolved.add(stem)
                 result["queued"] += 1
-            else:
-                remaining[stem] = entry
             continue
 
         if state in (-1, -4):
+            if not _still_current(save_dir, stem, entry):
+                log_warning("[通知] 待审核条目已被更新，跳过本次丢弃: %s", stem)
+                continue
             log_warning("[通知] 稿件未通过或已删除（state=%s %s），不推送: %s",
                         state, article.get("state_desc"), stem)
-            changed = True
+            resolved.add(stem)
             result["dropped"] += 1
-            continue
 
-        remaining[stem] = entry
-
-    if changed:
-        try:
-            save_pending(save_dir, remaining)
-        except OSError as exc:
-            log_warning("[通知] 写回待审核队列失败: %s（%s）", save_dir, exc)
+    if resolved:
+        current = load_pending(save_dir)
+        if current is None:
+            log_warning("[通知] 写回待审核队列失败（读取失败）: %s", save_dir)
             result["pending"] = len(pending)
             return result
-    result["pending"] = len(remaining)
+        removed = 0
+        for stem in resolved:
+            if current.get(stem) == pending.get(stem):
+                current.pop(stem, None)
+                removed += 1
+        if removed:
+            try:
+                save_pending(save_dir, current)
+            except OSError as exc:
+                log_warning("[通知] 写回待审核队列失败: %s（%s）", save_dir, exc)
+                result["pending"] = len(pending)
+                return result
+        result["pending"] = len(current)
+    else:
+        result["pending"] = len(pending)
     log_info("[通知] 审核回查: 检查 %d 条，写入 inbox %d 条，仍在等待 %d 条，丢弃 %d 条",
              result["checked"], result["queued"], result["pending"], result["dropped"])
     return result

@@ -55,11 +55,14 @@ def _pending(tmp_path):
 
 
 class FakePoster:
-    def __init__(self, articles=None, error=None):
+    def __init__(self, articles=None, error=None, on_list=None):
         self.articles = articles or []
         self.error = error
+        self.on_list = on_list
 
     def list_articles(self, **_kwargs):
+        if self.on_list:
+            self.on_list()
         if self.error:
             raise self.error
         return self.articles
@@ -314,6 +317,51 @@ class TestRecheck:
         result = notify.recheck_pending(config, poster=poster)
         assert result["pending"] == 1
         assert set(_pending(tmp_path)) == {"news_a"}
+
+    def test_entry_replaced_during_list_query_is_not_delivered(self, tmp_path):
+        """回查等待列表期间同 stem 已被新投稿替换：不能交付旧稿，也不能覆盖新条目。"""
+        config = self._queue(tmp_path)
+        new_entry = {
+            "title": "新标题", "summary": "新摘要", "cv_id": 456,
+            "url": "https://www.bilibili.com/opus/456", "submitted_at": 6000,
+        }
+
+        def replace_entry():
+            (tmp_path / ".notify_pending.json").write_text(
+                json.dumps({"news_a": new_entry}, ensure_ascii=False), encoding="utf-8"
+            )
+
+        poster = FakePoster([_article(state=0)], on_list=replace_entry)
+        result = notify.recheck_pending(config, poster=poster)
+
+        assert result["queued"] == 0
+        assert result["pending"] == 1
+        assert _pending(tmp_path) == {"news_a": new_entry}
+        assert not (tmp_path / "notify" / "inbox" / "news_a.txt").exists()
+
+    def test_concurrent_enqueue_is_preserved_on_save(self, tmp_path, monkeypatch):
+        """回查处理期间其它进程新增的条目，在写回队列时不能被旧快照覆盖。"""
+        config = self._queue(tmp_path)
+        real_write = notify.write_inbox
+
+        def write_and_enqueue(inbox_path, stem, text):
+            ok = real_write(inbox_path, stem, text)
+            queue = json.loads((tmp_path / ".notify_pending.json").read_text(encoding="utf-8"))
+            queue["news_b"] = {
+                "title": "新标题", "summary": "", "cv_id": 2,
+                "url": "https://www.bilibili.com/opus/2", "submitted_at": 6000,
+            }
+            (tmp_path / ".notify_pending.json").write_text(
+                json.dumps(queue, ensure_ascii=False), encoding="utf-8"
+            )
+            return ok
+
+        monkeypatch.setattr(notify, "write_inbox", write_and_enqueue)
+        result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
+
+        assert result["queued"] == 1
+        assert result["pending"] == 1
+        assert set(_pending(tmp_path)) == {"news_b"}
 
     def test_unreadable_queue_is_left_untouched_on_recheck(self, tmp_path):
         config = _config(tmp_path)

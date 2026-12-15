@@ -375,7 +375,8 @@ tail -f "logs/mcttk_$(date +%F).log"
 - `output/` 目录通过 volume 挂载到宿主机，数据持久化
 - 开启 `notify.enabled` 后，审核通过的群推送文本写到 `output/notify/inbox/`（在宿主机就是
   `MCTTK/output/notify/inbox/`）；pushrelay 容器把宿主机 `MCTTK/output/notify` 挂到容器内
-  `/notify`，由它自己的 crontab 扫描 `/notify/inbox/` 发送。目标群与凭据只在 pushrelay 侧，
+  `/notify`，由它自己的 crontab 扫描 `/notify/inbox/` 发送，并在 `jobs.json` 里配置一条
+  `"type": "inbox"` 任务（完整发送配置见 `docs/USAGE.md`）。目标群与凭据只在 pushrelay 侧，
   不需要给 MCTTK 额外挂卷
 - `logs/` 目录通过 volume 挂载到宿主机，日志持久化（每天一个文件，默认保留 90 天）
 - `config/` 与 `glossary/` 以只读方式挂载，修改宿主机文件后重启容器即可生效

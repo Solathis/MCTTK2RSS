@@ -878,6 +878,7 @@ class BilibiliPoster:
     def _apply_recovered(result: dict, recovered: dict, error: Exception, action: str) -> None:
         """把「回查到的稿件」写进结果：接口报了错，但稿件其实已经生成。"""
         result["ok"] = True
+        result["identity_confirmed"] = False  # 身份来自标题+时间窗回查，不能作为群推送依据
         result["cv_id"] = recovered["id"]
         result["state"] = recovered["state"]
         result["state_desc"] = recovered["state_desc"]
@@ -900,6 +901,7 @@ class BilibiliPoster:
             "category_id": None,
             "edit_url": "",
             "submit_mode": self.submit_mode,
+            "identity_confirmed": False,
             "error": None,
         }
         try:
@@ -937,6 +939,7 @@ class BilibiliPoster:
 
         state = submitted["state"]
         result["cv_id"] = submitted["cv_id"]
+        result["identity_confirmed"] = bool(submitted["cv_id"])
         result["state"] = state
         result["state_desc"] = STATE_TEXT.get(state, "未知" if state is None else str(state))
         if state == -2:
@@ -997,6 +1000,7 @@ class BilibiliPoster:
             "category_id": None,
             "edit_url": "",
             "submit_mode": self.submit_mode,
+            "identity_confirmed": False,
             "error": None,
         }
 
@@ -1219,6 +1223,7 @@ class BilibiliPoster:
 
         result["ok"] = True
         result["url"] = published["url"]
+        result["identity_confirmed"] = bool(published["url"])
         result["state_desc"] = "已提交发布"
         if published["url"]:
             log_info("[B站] ✓ 已发布: %s", published["url"])

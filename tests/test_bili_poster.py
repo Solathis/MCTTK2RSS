@@ -290,8 +290,20 @@ class TestPublish:
         assert result["pending_review"] is True
         assert result["state_desc"] == "待审核"
         assert result["cv_id"] == 39633826
+        assert result["identity_confirmed"] is True
         # 待审核时 URL 打不开，不能当已发布给出
         assert result["url"] is None
+
+    def test_publish_pending_review_without_cv_id_not_confirmed(self, cookies):
+        """响应缺稿件编号时仍算投稿成功，但身份没被确认，不能作为群推送依据。"""
+        session = FakeSession(DRAFT_OK, ok({"state": -2}))
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is True
+        assert result["pending_review"] is True
+        assert result["cv_id"] is None
+        assert result["identity_confirmed"] is False
 
     def test_publish_live(self, cookies):
         session = FakeSession(DRAFT_OK, SUBMIT_OK)
@@ -300,6 +312,7 @@ class TestPublish:
 
         assert result["ok"] is True
         assert result["pending_review"] is False
+        assert result["identity_confirmed"] is True
         assert result["url"] == "https://www.bilibili.com/read/cv39633826"
         assert session.calls[1][2]["data"]["aid"] == "74916"
 
@@ -898,6 +911,7 @@ class TestPostNewsFileOpus:
         assert result["ok"] is True
         assert result["url"] == "https://www.bilibili.com/opus/123"
         assert result["pending_review"] is False
+        assert result["identity_confirmed"] is True
         assert [call[1] for call in session.calls] == [
             bili_poster.DRAFT_OPUS_URL, bili_poster.PUBLISH_OPUS_URL,
         ]
@@ -933,6 +947,7 @@ class TestPostNewsFileOpus:
         assert result["ok"] is True
         assert result["pending_review"] is True
         assert result["url"] is None
+        assert result["identity_confirmed"] is False
 
     def test_empty_artifact_raises(self, cookies, tmp_path):
         json_path, opus_path = _write_opus_article(tmp_path, paragraphs=[])
@@ -1001,6 +1016,7 @@ class TestPublishRecovery:
         assert result["pending_review"] is True
         assert result["state_desc"] == "待审核"
         assert result["cv_id"] == 54296592
+        assert result["identity_confirmed"] is False
         # 待审核时 view_url 是空的，用 edit_url 里的 dyn_id 拼出对外地址
         assert result["url"] == "https://www.bilibili.com/opus/1279693966990639129"
 

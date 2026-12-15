@@ -17,6 +17,9 @@ MESSAGE_HEADER = "【B站专栏更新】"
 PENDING_NAME = ".notify_pending.json"
 DEFAULT_SUMMARY_MAX_CHARS = 200
 _URL_PREFIX_RE = re.compile(r"^https?://(?:www\.)?", re.IGNORECASE)
+_OPUS_PATH_RE = re.compile(r"/opus/(\d+)(?=[/?#]|$)")
+_CV_PATH_RE = re.compile(r"/read/cv(\d+)(?=[/?#]|$)")
+_DYN_ID_RE = re.compile(r"[?&]dyn_id=(\d+)")
 
 
 def _cfg(config: dict | None) -> dict:
@@ -165,6 +168,22 @@ def write_inbox(inbox_path: str, stem: str, text: str) -> bool:
     return True
 
 
+def _url_ids(url: str) -> set[tuple[str, str]]:
+    """从稿件地址里抽出可精确比较的编号，避免用子串把 999 认成 9999。"""
+    text = str(url or "")
+    ids: set[tuple[str, str]] = set()
+    match = _OPUS_PATH_RE.search(text)
+    if match:
+        ids.add(("opus", match.group(1)))
+    match = _CV_PATH_RE.search(text)
+    if match:
+        ids.add(("cv", match.group(1)))
+    match = _DYN_ID_RE.search(text)
+    if match:
+        ids.add(("opus", match.group(1)))
+    return ids
+
+
 def _url_matches(stored_url: str, article: dict) -> bool:
     stored = short_url(stored_url)
     if not stored:
@@ -172,10 +191,13 @@ def _url_matches(stored_url: str, article: dict) -> bool:
     for field in ("url", "view_url", "edit_url"):
         if short_url(article.get(field) or "") == stored:
             return True
-    tail = stored.rstrip("/").rsplit("/", 1)[-1]
-    if not tail:
+    stored_ids = _url_ids(stored_url)
+    if not stored_ids:
         return False
-    return any(tail in str(article.get(field) or "") for field in ("url", "view_url", "edit_url"))
+    return any(
+        stored_ids & _url_ids(str(article.get(field) or ""))
+        for field in ("url", "view_url", "edit_url")
+    )
 
 
 def _match_article(entry: dict, articles: list) -> dict | None:

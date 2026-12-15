@@ -249,6 +249,19 @@ class TestRecheck:
         result = notify.recheck_pending(config, poster=poster)
         assert result["queued"] == 1
 
+    def test_does_not_match_url_by_substring(self, tmp_path):
+        """999 不能命中 9999：否则会认领到另一篇文章并写错推送。"""
+        config = self._queue(tmp_path, cv_id=None, url="https://www.bilibili.com/opus/999")
+        poster = FakePoster([_article(
+            id=1, title="别的标题", state=0,
+            url="https://www.bilibili.com/opus/9999",
+            edit_url="https://member.bilibili.com/article?dyn_id=9999", view_url="",
+        )])
+        result = notify.recheck_pending(config, poster=poster)
+        assert result["pending"] == 1
+        assert set(_pending(tmp_path)) == {"news_a"}
+        assert not (tmp_path / "notify").exists()
+
     def test_existing_inbox_file_is_not_overwritten(self, tmp_path):
         config = self._queue(tmp_path)
         inbox = tmp_path / "notify" / "inbox"

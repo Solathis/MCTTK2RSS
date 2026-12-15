@@ -107,6 +107,19 @@ class TestMessageFormat:
     def test_build_message_without_link_or_summary(self):
         assert notify.build_message("标题", "", "") == "【B站专栏更新】\n标题"
 
+    def test_build_message_normalizes_title_and_summary_control_chars(self):
+        text = notify.build_message(
+            "标题\n伪造行\t附链接\x00",
+            "摘要\r\n第二行",
+            "https://www.bilibili.com/opus/123",
+        )
+        assert text == (
+            "【B站专栏更新】\n"
+            "标题 伪造行 附链接\n\n"
+            "摘要 第二行\n\n"
+            "bilibili.com/opus/123"
+        )
+
 
 class TestEnqueue:
     def test_disabled_does_nothing(self, tmp_path):

@@ -17,6 +17,7 @@ MESSAGE_HEADER = "【B站专栏更新】"
 PENDING_NAME = ".notify_pending.json"
 DEFAULT_SUMMARY_MAX_CHARS = 200
 _URL_PREFIX_RE = re.compile(r"^https?://(?:www\.)?", re.IGNORECASE)
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _OPUS_PATH_RE = re.compile(r"/opus/(\d+)(?=[/?#]|$)")
 _CV_PATH_RE = re.compile(r"/read/cv(\d+)(?=[/?#]|$)")
 _DYN_ID_RE = re.compile(r"[?&]dyn_id=(\d+)")
@@ -57,10 +58,16 @@ def short_url(url: str) -> str:
     return _URL_PREFIX_RE.sub("", text)
 
 
+def _inline_text(text: str) -> str:
+    """折叠换行和控制字符：上游标题不能靠换行在推送消息里伪造额外内容。"""
+    text = _CONTROL_CHARS_RE.sub(" ", str(text or ""))
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def build_message(title: str, summary: str, url: str | None = None) -> str:
     """拼群推送纯文本，格式与实测送达的样例一致。"""
-    title = str(title or "").strip()
-    summary = str(summary or "").strip()
+    title = _inline_text(title)
+    summary = _inline_text(summary)
     link = short_url(url or "")
     body = "\n".join(part for part in (MESSAGE_HEADER, title) if part)
     if summary:

@@ -676,7 +676,9 @@ class TestNotifyQueue:
 
     def test_published_outcome_queues_pending_notify(self, save_dir):
         item = _write_article(save_dir, "news_a")
-        FakeBiliPoster.default_outcomes = [{**LIVE, "submit_mode": "publish"}]
+        FakeBiliPoster.default_outcomes = [
+            {**LIVE, "submit_mode": "publish", "identity_confirmed": True}
+        ]
 
         result = main.run_post_bili([item], self._config(save_dir))
 
@@ -695,13 +697,25 @@ class TestNotifyQueue:
 
     def test_review_outcome_queued_for_next_round(self, save_dir):
         item = _write_article(save_dir, "news_a")
-        FakeBiliPoster.default_outcomes = [{**REVIEW, "submit_mode": "publish", "cv_id": 5}]
+        FakeBiliPoster.default_outcomes = [
+            {**REVIEW, "submit_mode": "publish", "cv_id": 5, "identity_confirmed": True}
+        ]
 
         main.run_post_bili([item], self._config(save_dir))
 
         pending = json.loads((save_dir / ".notify_pending.json").read_text(encoding="utf-8"))
         assert pending["news_a"]["cv_id"] == 5
         assert not (save_dir / "notify").exists()
+
+    def test_unconfirmed_identity_outcome_not_queued(self, save_dir):
+        item = _write_article(save_dir, "news_a")
+        FakeBiliPoster.default_outcomes = [
+            {**REVIEW, "submit_mode": "publish", "cv_id": 5, "identity_confirmed": False}
+        ]
+
+        main.run_post_bili([item], self._config(save_dir))
+
+        assert not (save_dir / ".notify_pending.json").exists()
 
 
 # ── 配置摘要 ─────────────────────────────────────────

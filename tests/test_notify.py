@@ -41,6 +41,7 @@ def _outcome(**overrides):
         "cv_id": 123,
         "url": "https://www.bilibili.com/opus/999",
         "pending_review": False,
+        "identity_confirmed": True,
     }
     data.update(overrides)
     return data
@@ -182,6 +183,23 @@ class TestEnqueue:
         ) is False
         assert _pending(tmp_path) == {}
 
+    def test_unconfirmed_identity_is_not_queued(self, tmp_path):
+        """回查推断出来的身份不能作为群推送依据。"""
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        assert notify.enqueue_bili_notification(
+            config, "news_a", json_path, _outcome(identity_confirmed=False)
+        ) is False
+        assert _pending(tmp_path) == {}
+
+    def test_missing_identity_is_not_queued(self, tmp_path):
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        assert notify.enqueue_bili_notification(
+            config, "news_a", json_path, _outcome(cv_id=None, url="")
+        ) is False
+        assert _pending(tmp_path) == {}
+
     @pytest.mark.parametrize("raw", ["{not json", "[]"])
     def test_unreadable_queue_is_not_overwritten(self, tmp_path, raw):
         """队列损坏或读取失败时拒绝覆盖，不能把旧条目抹掉只留新条目。"""
@@ -305,12 +323,15 @@ class TestRecheck:
         assert set(_pending(tmp_path)) == {"news_a"}
         assert not (tmp_path / "notify").exists()
 
-    def test_matches_by_title_and_time_when_no_cv_id_or_url(self, tmp_path):
+    def test_entry_without_identity_is_not_claimed_by_title(self, tmp_path):
+        """没有稿件编号/链接的队列条目不能靠标题+时间窗认领导致误推。"""
         config = self._queue(tmp_path, cv_id=None, url="")
         poster = FakePoster([_article(id=900, title="发布标题", state=0, created=5100)])
         result = notify.recheck_pending(config, poster=poster)
-        assert result["queued"] == 1
-        assert _pending(tmp_path) == {}
+        assert result["queued"] == 0
+        assert result["pending"] == 1
+        assert set(_pending(tmp_path)) == {"news_a"}
+        assert not (tmp_path / "notify").exists()
 
     def test_ambiguous_same_title_candidates_stay_pending(self, tmp_path):
         """同标题有多个候选时不能猜，错认会把另一篇的状态或链接推出去。"""

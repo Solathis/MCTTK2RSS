@@ -124,6 +124,14 @@ def enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: 
         return False
     if str(outcome.get("submit_mode") or "") == "draft":
         return False
+    if outcome.get("identity_confirmed") is not True:
+        log_warning("[通知] 投稿结果未确认稿件身份（可能来自回查推断或响应缺编号），未登记推送: %s", stem)
+        return False
+    cv_id = outcome.get("cv_id")
+    url = str(outcome.get("url") or "")
+    if not cv_id and not url:
+        log_warning("[通知] 投稿结果缺少稿件编号与链接，无法确认身份，未登记推送: %s", stem)
+        return False
 
     try:
         with open(json_path, encoding="utf-8") as f:
@@ -148,8 +156,8 @@ def enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: 
     pending[stem] = {
         "title": title,
         "summary": summary,
-        "cv_id": outcome.get("cv_id"),
-        "url": outcome.get("url") or "",
+        "cv_id": cv_id,
+        "url": url,
         "submitted_at": int(time.time() if now is None else now),
     }
     try:
@@ -224,10 +232,10 @@ def _url_matches(stored_url: str, article: dict) -> bool:
 
 
 def _match_article(entry: dict, articles: list) -> dict | None:
-    """按 cv_id、已记录的 URL 或标题+时间窗在稿件列表里认领这篇文章。
+    """只在稿件列表里精确匹配队列条目记录的 cv_id 或 URL；认不出就保留待审核。
 
-    已有可靠身份（cv_id 或 URL）却在本次列表里没匹配上时保留待审核，不能退回标题
-    去认领别的稿件：同标题 + 时间窗无法证明是同一篇，认错会推错状态或链接。
+    不能用标题+时间窗回退认领：同标题文章的审核状态和链接无法证明属于同一篇稿件，
+    认错会把别的稿件状态或链接推出去；缺少身份的条目一律不推送。
     """
     cv_id = entry.get("cv_id")
     if cv_id:
@@ -240,27 +248,7 @@ def _match_article(entry: dict, articles: list) -> dict | None:
         for article in articles:
             if _url_matches(stored_url, article):
                 return article
-
-    if cv_id or stored_url:
-        return None
-
-    title = str(entry.get("title") or "").strip()
-    if not title:
-        return None
-    candidates = [article for article in articles if article.get("title") == title]
-    submitted = int(entry.get("submitted_at") or 0)
-    if submitted:
-        candidates = [
-            article for article in candidates
-            if submitted - 600 <= int(article.get("created") or 0) <= submitted + 172800
-        ]
-    if not candidates:
-        return None
-    if len(candidates) > 1:
-        log_warning("[通知] 同标题稿件有 %d 篇落在时间窗内，无法确认是哪一篇，保留待审核: %s",
-                    len(candidates), title)
-        return None
-    return candidates[0]
+    return None
 
 
 def recheck_pending(config: dict, *, poster=None) -> dict:

@@ -79,8 +79,8 @@ def build_message(title: str, summary: str, url: str | None = None) -> str:
     return body
 
 
-def load_pending(save_dir: str) -> dict:
-    """读取待审核通知队列；不存在返回空字典，损坏时告警并返回空。"""
+def load_pending(save_dir: str) -> dict | None:
+    """读取待审核通知队列；文件不存在返回空字典，读取或格式异常返回 None 并告警。"""
     path = pending_path(save_dir)
     if not os.path.isfile(path):
         return {}
@@ -88,11 +88,11 @@ def load_pending(save_dir: str) -> dict:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as exc:
-        log_warning("[通知] 待审核队列读取失败，按空队列处理: %s（%s）", path, exc)
-        return {}
+        log_warning("[通知] 待审核队列读取失败，本次不更新队列: %s（%s）", path, exc)
+        return None
     if not isinstance(data, dict):
-        log_warning("[通知] 待审核队列格式异常（顶层必须是对象），按空队列处理: %s", path)
-        return {}
+        log_warning("[通知] 待审核队列格式异常（顶层必须是对象），本次不更新队列: %s", path)
+        return None
     return data
 
 
@@ -142,6 +142,9 @@ def enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: 
     summary = build_summary(meta, _summary_limit(config))
     save_dir = _save_dir(config)
     pending = load_pending(save_dir)
+    if pending is None:
+        log_warning("[通知] 待审核队列无法读取，拒绝覆盖，未登记推送: %s", stem)
+        return False
     pending[stem] = {
         "title": title,
         "summary": summary,
@@ -268,7 +271,7 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
     save_dir = _save_dir(config)
     pending = load_pending(save_dir)
     if not pending:
-        return result
+        return result  # 空队列或读取失败（已告警）：都不更新队列文件
     result["checked"] = len(pending)
 
     if poster is None:

@@ -87,7 +87,7 @@ def load_pending(save_dir: str) -> dict | None:
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         log_warning("[通知] 待审核队列读取失败，本次不更新队列: %s（%s）", path, exc)
         return None
     if not isinstance(data, dict):
@@ -136,7 +136,7 @@ def enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: 
     try:
         with open(json_path, encoding="utf-8") as f:
             meta = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         log_warning("[通知] 读取文章 JSON 失败，未登记推送: %s（%s）", json_path, exc)
         return False
     if not isinstance(meta, dict):

@@ -230,6 +230,26 @@ class TestEnqueue:
         ) is False
         assert queue.read_text(encoding="utf-8") == '{"news_a": {"title": "旧"}}'
 
+    def test_non_utf8_queue_is_not_overwritten(self, tmp_path):
+        """队列含非法 UTF-8 字节时按读取失败处理，不覆盖原文件。"""
+        config = _config(tmp_path)
+        queue = tmp_path / ".notify_pending.json"
+        queue.write_bytes(b"\xff")
+        json_path = _write_article(tmp_path)
+        assert notify.enqueue_bili_notification(
+            config, "news_b", json_path, _outcome()
+        ) is False
+        assert queue.read_bytes() == b"\xff"
+
+    def test_non_utf8_article_json_is_not_queued(self, tmp_path):
+        config = _config(tmp_path)
+        path = tmp_path / "news_bad.json"
+        path.write_bytes(b"\xff")
+        assert notify.enqueue_bili_notification(
+            config, "news_bad", str(path), _outcome()
+        ) is False
+        assert _pending(tmp_path) == {}
+
 
 class TestRecheck:
     def _queue(self, tmp_path, **entry_overrides):
@@ -302,6 +322,15 @@ class TestRecheck:
         result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
         assert result == {"checked": 0, "queued": 0, "pending": 0, "dropped": 0}
         assert queue.read_text(encoding="utf-8") == "{not json"
+
+    def test_non_utf8_queue_does_not_break_has_pending_or_recheck(self, tmp_path):
+        config = _config(tmp_path)
+        queue = tmp_path / ".notify_pending.json"
+        queue.write_bytes(b"\xff")
+        assert notify.has_pending(str(tmp_path)) is False
+        result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
+        assert result == {"checked": 0, "queued": 0, "pending": 0, "dropped": 0}
+        assert queue.read_bytes() == b"\xff"
 
     @pytest.mark.parametrize(
         ("cv_id", "url"),

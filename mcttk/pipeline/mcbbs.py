@@ -10,6 +10,7 @@ from mcttk.core.utils import load_posted, load_thread_records, save_posted, thre
 from mcttk.publish.mcbbs.forum import find_thread_tid_by_title
 from mcttk.publish.mcbbs.identity import (
     TID_SOURCE_LOOKUP,
+    load_post_identities,
     load_unknown_post_identities,
     post_identity_path,
     record_post_identity,
@@ -89,6 +90,37 @@ def _resolve_mcbbs_unknowns(poster, save_dir: str, config: dict, posted: set,
     return resolved
 
 
+def _recover_unrecorded_posts(save_dir: str, state_file: str, posted: set) -> int:
+    """发帖成功但写 .posted.json 失败：用身份记录的新鲜度补记，避免下一轮重发。
+
+    只在 .posted.json 已存在且身份时间晚于它时补记；用户删掉/清空 .posted.json
+    想重新补投时文件不存在或 mtime 更新，不会误拦。
+    """
+    if not os.path.isfile(state_file):
+        return 0
+    try:
+        mtime = os.path.getmtime(state_file)
+    except OSError:
+        return 0
+    identities = load_post_identities(post_identity_path(save_dir))
+    recovered = []
+    for stem, record in identities.items():
+        if stem in posted or not isinstance(record, dict):
+            continue
+        if record.get("state", "posted") != "posted":
+            continue
+        posted_at = record.get("posted_at")
+        if isinstance(posted_at, (int, float)) and posted_at >= int(mtime):
+            recovered.append(stem)
+    if not recovered:
+        return 0
+    posted.update(recovered)
+    save_posted(state_file, posted)
+    log_warning("[发布] 发现 %d 篇已发帖但 .posted.json 未记账的文章，已补记: %s",
+                len(recovered), "、".join(sorted(recovered)))
+    return len(recovered)
+
+
 def _pending_highlights(save_dir: str) -> dict:
     """待补高亮的记录：发帖登记过、但还没设上色的帖子（含还在审核的）。"""
     records = load_thread_records(thread_records_path(save_dir))
@@ -150,6 +182,7 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
     save_dir = config["output"]["save_dir"]
     poster_state_file = os.path.join(save_dir, ".posted.json")
     posted = load_posted(poster_state_file)
+    _recover_unrecorded_posts(save_dir, poster_state_file, posted)
     unknown_stems = set(_pending_mcbbs_unknowns(save_dir))
 
     queue = _build_publish_queue(processed, save_dir, posted, config, exclude=unknown_stems)
@@ -237,6 +270,7 @@ def run_post_only(config: dict, config_path: str | None = None, no_image: bool =
     # 使用 poster 的状态文件
     poster_state_file = os.path.join(save_dir, ".posted.json")
     posted = load_posted(poster_state_file)
+    _recover_unrecorded_posts(save_dir, poster_state_file, posted)
     pending = [(s, t, j) for s, t, j in all_news if s not in posted]
 
     if not pending and not pending_highlights and not unknown_stems:

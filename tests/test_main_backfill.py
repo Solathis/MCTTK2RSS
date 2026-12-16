@@ -1,6 +1,7 @@
 """test_main_backfill.py — 登录/发帖失败后补发 output 里已生成但未发布的文章"""
 import json
 import os
+import time
 
 import pytest
 
@@ -175,6 +176,27 @@ class TestUnknownPostRecovery:
         record = load_post_identities(post_identity_path(str(tmp_path)))["news_u"]
         assert record["state"] == "unknown"
         assert not enqueued
+
+    def test_successful_post_missing_from_posted_is_recovered(self, env):
+        tmp_path, config = env
+        _seed(tmp_path, "news_x")
+        _write_posted(tmp_path)
+        old = time.time() - 30
+        os.utime(tmp_path / ".posted.json", (old, old))
+        (tmp_path / ".mcbbs_posts.json").write_text(json.dumps({
+            "news_x": {
+                "title": "新闻", "base_url": "https://www.mcbbs.co",
+                "tid": 1234, "url": "https://www.mcbbs.co/thread-1234-1-1.html",
+                "needs_audit": False, "identity_confirmed": True,
+                "tid_source": "发帖响应", "posted_at": int(time.time()),
+                "state": "posted", "last_error": "",
+            },
+        }), encoding="utf-8")
+
+        main.run_post([], config)
+
+        assert FakePoster.instances == []
+        assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == ["news_x"]
 
 
 class TestUnpostedDiscovery:

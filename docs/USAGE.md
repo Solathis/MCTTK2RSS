@@ -23,6 +23,7 @@ uv sync
 ```bash
 uv sync --extra captcha   # ddddocr + Pillow，用于 MCBBS 验证码自动识别
 uv sync --extra feedback  # curl_cffi，用于爬取 Feedback 网站
+uv sync --extra login     # qrcode，用于 B站扫码登录工具
 ```
 
 也可使用 pip：
@@ -38,6 +39,7 @@ pip install requests beautifulsoup4 urllib3
 # 可选：
 pip install ddddocr Pillow   # 验证码识别
 pip install curl_cffi        # Feedback 爬虫
+pip install qrcode           # B站扫码登录
 ```
 
 ### 2. 配置

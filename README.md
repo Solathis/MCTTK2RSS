@@ -151,8 +151,8 @@ B站那套会把原文对照刷成灰字放在译文下面、把外链降级成�
 [docs/DOCKER.md](docs/DOCKER.md)。
 
 ```bash
-# 1. 装依赖（可选扩展：--extra captcha 验证码识别 / --extra feedback Feedback 抓取）
-uv sync --extra captcha --extra feedback
+# 1. 装依赖（可选扩展：--extra captcha / --extra feedback / --extra login）
+uv sync --extra captcha --extra feedback --extra login
 
 # 2. 配置：复制模板，然后改 openai_compat 的 host / model，再填 API Key 与账号
 cp config/config.sample.json config/config.json     # Windows: copy

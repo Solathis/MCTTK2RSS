@@ -8,6 +8,9 @@ on:
   # 允许被 release.yml 复用为发布前的门禁，lint/test 步骤只在这一处维护
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
@@ -26,7 +29,7 @@ jobs:
         run: uv python install 3.13
 
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --locked --all-extras
 
       - name: Ruff check
         run: uv run ruff check .

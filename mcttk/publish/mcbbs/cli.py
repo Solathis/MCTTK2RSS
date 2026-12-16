@@ -19,6 +19,11 @@ from mcttk.core.utils import (
     thread_records_path,
 )
 from mcttk.publish.mcbbs.config import highlight_color_index, load_poster_config
+from mcttk.publish.mcbbs.identity import (
+    PostIdentityLoadError,
+    load_unknown_post_identities,
+    post_identity_path,
+)
 from mcttk.publish.mcbbs.login import _login_config_hint
 from mcttk.publish.mcbbs.poster import MCBBSPoster
 from mcttk.publish.mcbbs.posting import _CATEGORY_GROUP, detect_module_type
@@ -294,10 +299,26 @@ def main():
         sys.exit(0)
 
     posted = load_posted(state_file)
+    try:
+        unknown_stems = set(
+            load_unknown_post_identities(post_identity_path(news_dir), strict=True)
+        )
+    except PostIdentityLoadError as e:
+        log_error(f"[!] 读取帖子身份记录失败，本轮不发布: {e}")
+        sys.exit(1)
+    if unknown_stems:
+        log_warning("[!] %d 篇发帖结果未知，等待人工核对，不自动重投: %s",
+                    len(unknown_stems), "、".join(sorted(unknown_stems)))
     if args.files:
-        pending = [(s, t, j) for s, t, j in all_news if s in set(args.files)]
+        pending = [
+            (s, t, j) for s, t, j in all_news
+            if s in set(args.files) and s not in unknown_stems
+        ]
     else:
-        pending = [(s, t, j) for s, t, j in all_news if s not in posted]
+        pending = [
+            (s, t, j) for s, t, j in all_news
+            if s not in posted and s not in unknown_stems
+        ]
 
     if not pending:
         log_info("[!] 没有需要发布的新闻")

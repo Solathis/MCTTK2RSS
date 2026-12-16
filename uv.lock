@@ -228,7 +228,9 @@ version = "0.7.0"
 source = { virtual = "." }
 dependencies = [
     { name = "beautifulsoup4" },
+    { name = "certifi" },
     { name = "requests" },
+    { name = "soupsieve" },
     { name = "urllib3" },
 ]
 
@@ -253,12 +255,14 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
+    { name = "certifi", specifier = ">=2026.10.19" },
     { name = "curl-cffi", marker = "extra == 'feedback'", specifier = ">=0.7" },
-    { name = "ddddocr", marker = "extra == 'captcha'", specifier = ">=1.4" },
+    { name = "ddddocr", marker = "extra == 'captcha'", specifier = ">=1.4.11" },
     { name = "pillow", marker = "extra == 'captcha'", specifier = ">=10.0" },
     { name = "qrcode", marker = "extra == 'login'", specifier = ">=7.4" },
     { name = "requests", specifier = ">=2.31" },
-    { name = "urllib3", specifier = ">=2.0" },
+    { name = "soupsieve", specifier = ">=4.0" },
+    { name = "urllib3", specifier = ">=2.8.0" },
 ]
 provides-extras = ["captcha", "feedback", "login"]
 

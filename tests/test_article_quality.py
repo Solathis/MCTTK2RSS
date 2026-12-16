@@ -1,0 +1,135 @@
+"""test_article_quality.py — 空正文与全文翻译失败不再当成成功文章。"""
+
+import mcttk.news.feedback as feedback
+import mcttk.news.scraper as scraper
+from mcttk.news.translator import all_translatable_blocks_failed
+
+
+class _Response:
+    def __init__(self, text):
+        self.text = text
+
+    def raise_for_status(self):
+        return None
+
+
+def _config():
+    return {
+        "http": {
+            "timeout": 5,
+            "verify_ssl": True,
+            "user_agent": "test-agent",
+            "accept": "text/html",
+            "proxies": {},
+        },
+        "prompts": {
+            "translate_title_system": "translate title",
+            "summarize_system": "summary",
+        },
+        "summary": {"enabled": False},
+    }
+
+
+class TestParseArticlePage:
+    def test_page_without_body_blocks_is_failure(self, monkeypatch):
+        monkeypatch.setattr(
+            scraper.requests, "get",
+            lambda *a, **k: _Response("<html><body><h1>改版页</h1></body></html>"),
+        )
+
+        assert scraper.parse_article_page("https://example.com/a", config=_config()) is None
+
+    def test_page_without_title_is_failure(self, monkeypatch):
+        monkeypatch.setattr(
+            scraper.requests, "get",
+            lambda *a, **k: _Response('<div class="article-text"><p>正文</p></div>'),
+        )
+
+        assert scraper.parse_article_page("https://example.com/a", config=_config()) is None
+
+    def test_page_with_title_and_body_parses(self, monkeypatch):
+        monkeypatch.setattr(
+            scraper.requests, "get",
+            lambda *a, **k: _Response(
+                '<h1>标题</h1><div class="article-text"><p>正文</p></div>'
+            ),
+        )
+
+        result = scraper.parse_article_page("https://example.com/a", config=_config())
+
+        assert result is not None
+        assert result["title"] == "标题"
+        assert result["blocks"]
+
+
+class TestFullTranslationFailure:
+    def test_helper_detects_all_blocks_failed(self):
+        blocks = [
+            {"type": "p", "source_text": "Hello", "translated_text": ""},
+            {"type": "p", "source_text": "World", "translated_text": "  "},
+        ]
+        assert all_translatable_blocks_failed(blocks) is True
+
+    def test_helper_accepts_partial_translation(self):
+        blocks = [
+            {"type": "p", "source_text": "Hello", "translated_text": ""},
+            {"type": "p", "source_text": "World", "translated_text": "世界"},
+        ]
+        assert all_translatable_blocks_failed(blocks) is False
+
+    def test_helper_ignores_non_text_article(self):
+        blocks = [{"type": "img", "source_text": "", "translated_text": "", "meta": {}}]
+        assert all_translatable_blocks_failed(blocks) is False
+
+    def test_process_article_returns_none_when_all_blocks_untranslated(self, monkeypatch):
+        article = {
+            "title": "Hello",
+            "release_date": "",
+            "header_image_url": "",
+            "blocks": [{"type": "p", "source_text": "Hello", "translated_text": "", "meta": {}}],
+        }
+        monkeypatch.setattr(scraper, "parse_article_page", lambda *a, **k: article)
+        monkeypatch.setattr(scraper, "translate_text", lambda *a, **k: "标题")
+        monkeypatch.setattr(scraper, "translate_blocks", lambda *a, **k: None)
+
+        assert scraper.process_article(
+            {"url": "https://example.com/a", "title": "Hello"}, config=_config()
+        ) is None
+
+    def test_process_feedback_news_rejects_empty_content(self, monkeypatch):
+        class FakeScraper:
+            def __init__(self, config):
+                self.config = config
+
+            def fetch_article_content(self, url):
+                return {"title": "", "content": "", "posted_date": ""}
+
+        monkeypatch.setattr(feedback, "FeedbackScraper", FakeScraper)
+        config = _config()
+        config["feedback_site"] = {"base_url": "https://feedback.example"}
+
+        assert feedback.process_feedback_news(
+            {"url": "https://feedback.example/a", "title": "feedback"}, config
+        ) is None
+
+    def test_process_feedback_news_rejects_full_translation_failure(self, monkeypatch):
+        class FakeScraper:
+            def __init__(self, config):
+                self.config = config
+
+            def fetch_article_content(self, url):
+                return {"title": "Hello", "content": "<p>Hello</p>", "posted_date": ""}
+
+        monkeypatch.setattr(feedback, "FeedbackScraper", FakeScraper)
+        monkeypatch.setattr(feedback, "translate_text", lambda *a, **k: "标题")
+        monkeypatch.setattr(
+            feedback, "convert_feedback_html_to_blocks",
+            lambda *a, **k: [{"type": "p", "source_text": "Hello", "translated_text": "", "meta": {}}],
+        )
+        monkeypatch.setattr(feedback, "translate_blocks", lambda *a, **k: None)
+        config = _config()
+        config["feedback_site"] = {"base_url": "https://feedback.example"}
+
+        assert feedback.process_feedback_news(
+            {"url": "https://feedback.example/a", "title": "feedback"}, config
+        ) is None

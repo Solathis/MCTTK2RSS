@@ -611,6 +611,25 @@ def translate_blocks(blocks: list, config=None, glossary=None) -> list:
     return blocks
 
 
+def all_translatable_blocks_failed(blocks: list) -> bool:
+    """存在可译正文，但没有任何一块拿到译文。
+
+    部分块失败时保留原文是现有降级策略；所有块都失败时不能当成「翻译完成」
+    继续保存并推进状态，否则 API 整轮不可用会发布整篇英文且失去重试机会。
+    只有图片/代码块（没有可译文本）的文章不算翻译失败。
+    """
+    has_text = False
+    for block in blocks or []:
+        if block.get("type") in ("img", "pre"):
+            continue
+        if not (block.get("source_text") or "").strip():
+            continue
+        has_text = True
+        if (block.get("translated_text") or "").strip():
+            return False
+    return has_text
+
+
 _SUMMARY_SKIP_TYPES = ("img", "pre", "code")
 _SUMMARY_BREAKS = "。！？；"
 

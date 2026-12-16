@@ -18,6 +18,7 @@ from mcttk.core.log_setup import (
 from mcttk.core.utils import http_verify
 from mcttk.news.parser import extract_blocks_in_order
 from mcttk.news.translator import (
+    all_translatable_blocks_failed,
     blocks_to_plaintext,
     summarize_translated,
     translate_blocks,
@@ -460,7 +461,11 @@ def process_feedback_news(news_item: dict, config: dict) -> dict:
         log_error("[Feedback] 无法获取文章内容: %s", news_item.get('url', ''))
         return None
 
-    title_to_translate = article_content['title']
+    title_to_translate = (article_content.get('title') or '').strip()
+    content_html = article_content.get('content') or ''
+    if not title_to_translate or not content_html.strip():
+        log_error("[Feedback] 文章缺少标题或正文，跳过: %s", news_item.get('url', ''))
+        return None
     translated_title = translate_text(
         title_to_translate,
         system_prompt=config["prompts"]["translate_title_system"],
@@ -473,10 +478,17 @@ def process_feedback_news(news_item: dict, config: dict) -> dict:
 
     feedback_base_url = config.get('feedback_site', {}).get('base_url', 'https://feedback.minecraft.net')
     full_url = urljoin(feedback_base_url, news_item['url'])
-    blocks = convert_feedback_html_to_blocks(article_content['content'], base_url=full_url)
+    blocks = convert_feedback_html_to_blocks(content_html, base_url=full_url)
     log_info("[Feedback] 正文解析: %d 个内容块（发布日期 %s）",
              len(blocks), article_content.get("posted_date") or "-")
+    if not blocks:
+        log_error("[Feedback] 文章没有正文内容块，跳过: %s", news_item.get('url', ''))
+        return None
     translate_blocks(blocks, config=config)
+    if all_translatable_blocks_failed(blocks):
+        log_error("[Feedback] 正文全部翻译失败，保留原文但本次不保存，等待重试: %s",
+                  news_item.get('url', ''))
+        return None
     summary = summarize_translated(blocks, title=translated_title, config=config)
     log_info("[Feedback] 单篇处理完成，用时 %s", elapsed_since(article_started))
 

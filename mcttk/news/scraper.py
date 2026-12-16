@@ -24,6 +24,7 @@ from mcttk.core.log_setup import (
 from mcttk.core.utils import classify_article_type, http_verify
 from mcttk.news.parser import extract_blocks_in_order
 from mcttk.news.translator import (
+    all_translatable_blocks_failed,
     blocks_to_plaintext,
     summarize_translated,
     translate_blocks,
@@ -405,6 +406,11 @@ def parse_article_page(article_url, config=None):
 
         deduplicated = final_blocks
 
+        if not (title or "").strip() or not deduplicated:
+            log_error("[解析] 页面缺少标题或正文内容，按解析失败处理: %s（标题=%r，正文块=%d）",
+                      article_url, title, len(deduplicated))
+            return None
+
         for i, block in enumerate(deduplicated):
             block["id"] = f"b{i+1:04d}"
 
@@ -571,8 +577,15 @@ def process_article(news_item: dict, config=None) -> dict:
         log_warning("[翻译] 标题翻译失败，将使用原文: %s", title_to_translate)
 
     # 翻译内容
-    blocks = article_data.get("blocks", [])
+    blocks = article_data.get("blocks") or []
+    if not blocks:
+        log_error("[处理] 文章没有正文内容，跳过: %s", news_item.get('url', ''))
+        return None
     translate_blocks(blocks, config=cfg)
+    if all_translatable_blocks_failed(blocks):
+        log_error("[处理] 正文全部翻译失败，保留原文但本次不保存，等待重试: %s",
+                  news_item.get('url', ''))
+        return None
     summary = summarize_translated(blocks, title=translated_title, config=cfg)
 
     source_content = blocks_to_plaintext(blocks, field="source_text")

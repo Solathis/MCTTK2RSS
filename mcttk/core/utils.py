@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 from collections.abc import Callable
+from urllib.parse import urlsplit
 
 # ── 项目路径 ───────────────────────────────────────────
 # 仓库根目录（本文件在 mcttk/core/ 下）；配置放 config/，词表放 glossary/。
@@ -25,6 +26,18 @@ def find_image(news_dir: str, stem: str) -> str | None:
         if os.path.isfile(img_path):
             return img_path
     return None
+
+
+def is_safe_link_url(url: str) -> bool:
+    """外部链接只允许 Web/邮件协议；data:、javascript:、file: 一律降级成纯文本。"""
+    text = str(url or "").strip()
+    if not text:
+        return False
+    try:
+        scheme = urlsplit(text).scheme.lower()
+    except ValueError:
+        return False
+    return scheme in ("http", "https", "mailto")
 
 
 class PostedLoadError(ValueError):

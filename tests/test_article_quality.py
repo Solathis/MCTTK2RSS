@@ -2,6 +2,8 @@
 
 import mcttk.news.feedback as feedback
 import mcttk.news.scraper as scraper
+from bs4 import BeautifulSoup
+from mcttk.news.parser import extract_blocks_in_order
 from mcttk.news.translator import all_translatable_blocks_failed
 
 
@@ -60,6 +62,26 @@ class TestParseArticlePage:
         assert result is not None
         assert result["title"] == "标题"
         assert result["blocks"]
+
+
+class TestUnsafeLinks:
+    def test_javascript_link_degrades_to_text(self):
+        soup = BeautifulSoup(
+            '<p><a href="javascript://github.com/jiubook/MCTTK">点我</a></p>',
+            "html.parser",
+        )
+        blocks = []
+        extract_blocks_in_order(soup, blocks)
+
+        assert blocks[0]["source_text"] == "点我"
+        assert "javascript" not in blocks[0]["source_text"]
+
+    def test_http_link_is_kept(self):
+        soup = BeautifulSoup('<p><a href="https://example.com/a">链接</a></p>', "html.parser")
+        blocks = []
+        extract_blocks_in_order(soup, blocks)
+
+        assert blocks[0]["source_text"] == "[链接](https://example.com/a)"
 
 
 class TestFullTranslationFailure:

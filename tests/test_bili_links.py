@@ -34,6 +34,11 @@ class TestIsSignatureLink:
         assert not is_signature_link("https://github.com.evil.example/jiubook/MCTTK")
         assert not is_signature_link("https://evil.example/?u=github.com/jiubook/MCTTK")
 
+    def test_requires_http_scheme_and_path_boundary(self):
+        assert not is_signature_link("javascript://github.com/jiubook/MCTTK")
+        assert not is_signature_link("https://github.com/jiubook/MCTTK-evil")
+        assert is_signature_link("https://github.com/jiubook/MCTTK/")
+
     def test_policy_names_host_and_path(self):
         assert SIGNATURE_HOST == "github.com"
         assert SIGNATURE_PATH in REPO.lower()

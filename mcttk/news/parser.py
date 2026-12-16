@@ -5,6 +5,8 @@ from urllib.parse import urljoin
 
 from bs4 import NavigableString, Tag
 
+from mcttk.core.utils import is_safe_link_url
+
 
 def _normalize_whitespace(s: str) -> str:
     if not s:
@@ -36,9 +38,9 @@ def _extract_text_preserve_links(tag: Tag, base_url: str = "", stop_at_lists: bo
             href = node.get("href", "").strip()
             href = urljoin(base_url, href) if base_url else href
             visible_text = _normalize_whitespace(node.get_text(" ", strip=True))
-            if href and visible_text:
+            if href and visible_text and is_safe_link_url(href):
                 parts.append(f"[{visible_text}]({href})")
-            elif href:
+            elif href and not visible_text and is_safe_link_url(href):
                 parts.append(f"<{href}>")
             elif visible_text:
                 parts.append(visible_text)

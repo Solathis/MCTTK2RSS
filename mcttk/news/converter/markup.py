@@ -2,40 +2,71 @@
 
 import re
 
-from mcttk.core.utils import rewrite_md_links
+from mcttk.core.utils import is_safe_link_url, rewrite_md_links
+
+_MD_IMAGE_RE = re.compile(r'!\[[^\]]*\]\((https?://[^)\s]+)\)')
+_PLACEHOLDER = "\x00MCTTK{}\x00"
 
 
-def _md_images_to_bbcode(text: str) -> str:
-    """把内嵌在正文里的 Markdown 图片 ![alt](url) 转成 BBCode [img]url[/img]。
+def escape_bbcode_text(text: str) -> str:
+    """纯文本里的方括号转全角，避免被论坛解析成 BBCode 标记。"""
+    return str(text or "").replace("[", "［").replace("]", "］")
 
-    必须先于链接转换执行：否则 ![alt](url) 会被当成 [alt](url) 链接处理，
-    结果变成 ![url=url]alt[/url] 这种坏标签。
-    图片按块级展示，前后补换行并清掉残留空格，避免和正文粘在同一行。
-    """
-    if not text or '![' not in text:
-        return text
-    text = re.sub(
-        r'!\[[^\]]*\]\((https?://[^)\s]+)\)',
-        lambda m: f'\n[img]{m.group(1)}[/img]\n',
-        text,
-    )
-    text = re.sub(r'[ \t]*\n\[img\]', '\n[img]', text)
-    text = re.sub(r'\[/img\]\n[ \t]*', '[/img]\n', text)
-    return text.strip()
+
+def escape_bbcode_url(url: str) -> str:
+    """URL 放进 [url=...] 属性前编码方括号，防止提前闭合标签。"""
+    text = re.sub(r"\s+", "", str(url or ""))
+    return text.replace("[", "%5B").replace("]", "%5D")
+
+
+def escape_markdown_text(text: str) -> str:
+    """单行化并转义 Markdown 结构符，用于标题/作者/简介等元信息。"""
+    text = re.sub(r"[\r\n\t]+", " ", str(text or "")).strip()
+    for char in ("\\", "`", "*", "_", "[", "]"):
+        text = text.replace(char, "\\" + char)
+    return text
+
+
+def escape_markdown_url(url: str) -> str:
+    """URL 放进 Markdown 元信息时压缩空白并转义方括号。"""
+    text = re.sub(r"\s+", "", str(url or ""))
+    return text.replace("[", "\\[").replace("]", "\\]")
 
 
 def _md_links_to_bbcode(text: str) -> str:
     """把 Markdown 链接 [文字](URL) 转成 BBCode [url=URL]文字[/url]。
 
-    必须先于链接转换执行图片转换：否则 ![alt](url) 会被当成 [alt](url) 链接处理，
-    结果变成 ![url=url]alt[/url] 这种坏标签。
+    图片必须先处理，否则 ![alt](url) 会被当成 [alt](url) 链接；
+    生成的标签先存成占位符，最后才转义剩余文本里的裸方括号，
+    避免外部正文里的 [b]/[url=...] 被论坛当成排版指令。
     """
     if not text:
         return text
-    return rewrite_md_links(
-        _md_images_to_bbcode(text),
-        lambda label, url: f'[url={url}]{label}[/url]',
+    stored = []
+
+    def store(fragment):
+        token = _PLACEHOLDER.format(len(stored))
+        stored.append(fragment)
+        return token
+
+    text = _MD_IMAGE_RE.sub(
+        lambda m: store(f"\n[img]{escape_bbcode_url(m.group(1))}[/img]\n"),
+        text,
     )
+
+    def render_link(label, url):
+        safe_label = escape_bbcode_text(label)
+        if not is_safe_link_url(url):
+            return safe_label or escape_bbcode_text(url)
+        return store(f"[url={escape_bbcode_url(url)}]{safe_label}[/url]")
+
+    text = rewrite_md_links(text, render_link)
+    text = escape_bbcode_text(text)
+    for index, fragment in enumerate(stored):
+        text = text.replace(_PLACEHOLDER.format(index), fragment)
+    text = re.sub(r'[ \t]*\n\[img\]', '\n[img]', text)
+    text = re.sub(r'\[/img\]\n[ \t]*', '[/img]\n', text)
+    return text.strip()
 
 
 

@@ -1,7 +1,7 @@
 """mcttk/news/converter/core.py — J2MMConverter 主转换器。"""
 
 
-from mcttk.core.utils import MODULE_TYPE_MAP, classify_article_type
+from mcttk.core.utils import MODULE_TYPE_MAP, classify_article_type, is_safe_link_url
 from mcttk.news.converter.helpers import (
     _bbcode_lead_summary,
     _bbcode_to_html,
@@ -13,7 +13,13 @@ from mcttk.news.converter.helpers import (
     _parse_date,
     _protected_indexes,
 )
-from mcttk.news.converter.markup import _bbcode_to_markdown
+from mcttk.news.converter.markup import (
+    _bbcode_to_markdown,
+    escape_bbcode_text,
+    escape_bbcode_url,
+    escape_markdown_text,
+    escape_markdown_url,
+)
 from mcttk.news.converter.renderers import BBCodeRenderer, MarkdownRenderer
 from mcttk.publish.bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS, is_signature_link
 from mcttk.publish.bili.html import (
@@ -65,8 +71,8 @@ class J2MMConverter:
         parts.append('[hr]')
         parts.append('[align=center][size=5][b]NEWS[/b][/size][/align]')
 
-        title_cn = json_data.get('translated_title', '')
-        title_en = json_data.get('title', '')
+        title_cn = escape_bbcode_text(json_data.get('translated_title', ''))
+        title_en = escape_bbcode_text(json_data.get('title', ''))
         if title_cn:
             parts.append(f'[align=center][size=6][b]{title_cn}[/b][/size][/align]')
         if title_en and title_en != title_cn:
@@ -74,14 +80,22 @@ class J2MMConverter:
 
         meta_lines = []
         if json_data.get('release_date'):
-            meta_lines.append(f"[b]时间：[/b] {_parse_date(json_data['release_date'])}")
+            date_text = escape_bbcode_text(_parse_date(json_data['release_date']))
+            meta_lines.append(f"[b]时间：[/b] {date_text}")
         if json_data.get('author'):
-            meta_lines.append(f"[b]作者：[/b] {json_data['author']}")
+            meta_lines.append(f"[b]作者：[/b] {escape_bbcode_text(json_data['author'])}")
         if json_data.get('url'):
             u = json_data['url']
-            meta_lines.append(f'[b]原文：[/b] [url={u}]{u}[/url]')
+            if is_safe_link_url(u):
+                meta_lines.append(
+                    f'[b]原文：[/b] [url={escape_bbcode_url(u)}]{escape_bbcode_text(u)}[/url]'
+                )
+            else:
+                meta_lines.append(f'[b]原文：[/b] {escape_bbcode_text(u)}')
         if json_data.get('description'):
-            meta_lines.append(f"[b]简介：[/b][i]{json_data['description']}[/i]")
+            meta_lines.append(
+                f"[b]简介：[/b][i]{escape_bbcode_text(json_data['description'])}[/i]"
+            )
         if meta_lines:
             parts.append('[quote]' + '\n'.join(meta_lines) + '[/quote]')
 
@@ -104,7 +118,7 @@ class J2MMConverter:
 
         lead = _lead_summary(json_data)
         if lead:
-            parts.append(f"**摘要：**{lead}")
+            parts.append(f"**摘要：**{escape_markdown_text(lead)}")
 
         for m in self._get_modules('start', article_type):
             md_content = m.get('markdown_content')
@@ -114,8 +128,8 @@ class J2MMConverter:
         parts.append('---')
         parts.append('**NEWS**')
 
-        title_cn = json_data.get('translated_title', '')
-        title_en = json_data.get('title', '')
+        title_cn = escape_markdown_text(json_data.get('translated_title', ''))
+        title_en = escape_markdown_text(json_data.get('title', ''))
         if title_cn:
             parts.append(f'# {title_cn}')
         if title_en and title_en != title_cn:
@@ -123,13 +137,13 @@ class J2MMConverter:
 
         meta_lines = []
         if json_data.get('release_date'):
-            meta_lines.append(f"- 时间：{_parse_date(json_data['release_date'])}")
+            meta_lines.append(f"- 时间：{escape_markdown_text(_parse_date(json_data['release_date']))}")
         if json_data.get('author'):
-            meta_lines.append(f"- 作者：{json_data['author']}")
+            meta_lines.append(f"- 作者：{escape_markdown_text(json_data['author'])}")
         if json_data.get('url'):
-            meta_lines.append(f"- 原文：{json_data['url']}")
+            meta_lines.append(f"- 原文：{escape_markdown_url(json_data['url'])}")
         if json_data.get('description'):
-            meta_lines.append(f"- 简介：{json_data['description']}")
+            meta_lines.append(f"- 简介：{escape_markdown_text(json_data['description'])}")
         if meta_lines:
             parts.append('\n'.join(meta_lines))
 

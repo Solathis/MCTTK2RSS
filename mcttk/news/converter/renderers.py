@@ -1,8 +1,10 @@
 """mcttk/news/converter/renderers.py — BBCode 与 Markdown 渲染器。"""
 
-
+from mcttk.core.utils import is_safe_link_url
 from mcttk.news.converter.markup import (
     _md_links_to_bbcode,
+    escape_bbcode_text,
+    escape_bbcode_url,
 )
 
 
@@ -94,8 +96,8 @@ class BBCodeRenderer:
         return content
 
     def _render_quote_bbcode(self, block):
-        src = block.get('source_text', '').strip()
-        tr = block.get('translated_text', '').strip()
+        src = _md_links_to_bbcode(block.get('source_text', '').strip())
+        tr = _md_links_to_bbcode(block.get('translated_text', '').strip())
         if tr and tr == src:
             return f'[quote]{tr}[/quote]'
         if tr and src:
@@ -105,10 +107,12 @@ class BBCodeRenderer:
     def _render_img_bbcode(self, block):
         meta = block.get('meta', {})
         src = meta.get('src', '').strip()
-        alt = meta.get('alt', '').strip()
+        alt = escape_bbcode_text(meta.get('alt', '').strip())
         if not src:
             return f'[i]{alt}[/i]' if alt else ''
-        return f'[align=center][img]{src}[/img][/align]'
+        if not is_safe_link_url(src) or not src.lower().startswith(('http://', 'https://')):
+            return f'[i]{alt}[/i]' if alt else ''
+        return f'[align=center][img]{escape_bbcode_url(src)}[/img][/align]'
 
     def _render_para_bbcode(self, block):
         src = _md_links_to_bbcode(block.get('source_text', '').strip())

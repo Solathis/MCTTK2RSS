@@ -37,7 +37,7 @@ class TestMdLinksToBBCode:
                "(https://www.minecraft.net/zh-hans/article/drop-4-2026-testing#Mobs)")
         assert _md_links_to_bbcode(src) == (
             "[url=https://www.minecraft.net/zh-hans/article/drop-4-2026-testing#Mobs]"
-            "9月30日：生物及更多内容！[预览版/测试版][/url]"
+            "9月30日：生物及更多内容！［预览版/测试版］[/url]"
         )
 
     def test_nested_brackets_english(self):
@@ -46,7 +46,7 @@ class TestMdLinksToBBCode:
         out = _md_links_to_bbcode(src)
         assert out.startswith("[url=https://www.minecraft.net/zh-hans/article/drop-4-2026-testing#Mobs]")
         assert out.endswith("[/url]")
-        assert "Mobs and more! [Preview/beta]" in out
+        assert "Mobs and more! ［Preview/beta］" in out
 
     def test_parentheses_in_url(self):
         src = "[Wiki](https://en.wikipedia.org/wiki/Function_(mathematics)) 词条"
@@ -69,16 +69,24 @@ class TestMdLinksToBBCode:
             "看这张图\n[img]https://x.com/a.png[/img]\n很清楚"
         )
 
-    def test_plain_brackets_untouched(self):
-        assert _md_links_to_bbcode("无 URL 的 [裸括号] 保持原样") == "无 URL 的 [裸括号] 保持原样"
+    def test_plain_brackets_escaped(self):
+        assert _md_links_to_bbcode("无 URL 的 [裸括号] 保持原样") == "无 URL 的 ［裸括号］ 保持原样"
 
-    def test_unclosed_markdown_untouched(self):
-        assert _md_links_to_bbcode("[未闭合](http://x.com") == "[未闭合](http://x.com"
-        assert _md_links_to_bbcode("[未闭合文字(http://x.com)") == "[未闭合文字(http://x.com)"
+    def test_unclosed_markdown_escaped(self):
+        assert _md_links_to_bbcode("[未闭合](http://x.com") == "［未闭合］(http://x.com"
+        assert _md_links_to_bbcode("[未闭合文字(http://x.com)") == "［未闭合文字(http://x.com)"
 
-    def test_existing_bbcode_link_untouched(self):
+    def test_existing_bbcode_is_escaped(self):
         src = "已转好的 [url=http://x.com]文字[/url] 不受影响"
-        assert _md_links_to_bbcode(src) == src
+        assert _md_links_to_bbcode(src) == "已转好的 ［url=http://x.com］文字［/url］ 不受影响"
+
+    def test_unsafe_link_scheme_degrades_to_text(self):
+        assert _md_links_to_bbcode("[点我](javascript:alert(1))") == "点我"
+        assert _md_links_to_bbcode("[数据](data:text/html,hi)") == "数据"
+
+    def test_bbcode_url_attribute_cannot_be_closed_early(self):
+        out = _md_links_to_bbcode("[说明](https://example.com/a[b])")
+        assert "[url=https://example.com/a%5Bb%5D]说明[/url]" == out
 
 
 # ── _parse_date ──────────────────────────────────────
@@ -239,7 +247,22 @@ class TestBBCodeRenderer:
         result = self.r.render([self._block("p", src, "")])
         assert "](https://www.minecraft.net" not in result
         assert "[url=https://www.minecraft.net/zh-hans/article/drop-4-2026-testing#Mobs]" in result
-        assert "9月30日：生物及更多内容！[预览版/测试版][/url]" in result
+        assert "9月30日：生物及更多内容！［预览版/测试版］[/url]" in result
+
+    def test_metadata_brackets_and_unsafe_url_are_escaped(self):
+        converter = J2MMConverter({"default_modules": [], "custom_modules": []})
+        out = converter.convert_to_bbcode({
+            "title": "[b]English[/b]",
+            "translated_title": "[url=javascript:x]标题[/url]",
+            "author": "[b]作者[/b]",
+            "description": "[url=javascript:x]简介[/url]",
+            "url": "javascript:alert(1)",
+            "blocks": [],
+        })
+        assert "［b］English［/b］" in out
+        assert "［url=javascript:x］标题［/url］" in out
+        assert "［b］作者［/b］" in out
+        assert "[url=javascript" not in out
 
     def test_heading_h1(self):
         result = self.r.render([self._block("h1", "Title", "标题")])

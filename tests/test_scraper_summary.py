@@ -168,13 +168,23 @@ class TestFallbacks:
 
         assert len(out) <= 10
 
-    def test_skipped_when_bilibili_disabled(self, api):
-        """专栏没开时摘要没有使用者，别花这次调用。"""
+    def test_skipped_when_both_platforms_disabled(self, api):
+        """MCBBS 与专栏都没开时摘要没有使用者，别花这次调用。"""
         cfg = _cfg()
         cfg["bilibili"] = {"enabled": False}
+        cfg["mcbbs"] = {"enabled": False}
 
         assert summarize_translated(_blocks("正文一"), config=cfg) == ""
         assert api.calls == []
+
+    def test_generated_when_only_mcbbs_enabled(self, api):
+        """只发 MCBBS 时摘要也有用，不能按 B站开关整个跳过。"""
+        cfg = _cfg()
+        cfg["bilibili"] = {"enabled": False}
+        cfg["mcbbs"] = {"enabled": True}
+        api.result = "26.4 快照 9 加入数据驱动发射器。"
+
+        assert summarize_translated(_blocks("正文一"), config=cfg) == "26.4 快照 9 加入数据驱动发射器。"
 
     def test_request_error_falls_back_to_body(self, api, monkeypatch):
         """translate_text 没兜住的请求异常不能让整篇文章被跳过。"""

@@ -609,25 +609,28 @@ B站 专栏正文有 **100000 字**硬上限（编辑器直接拒绝超长正文
   不会触发重建（产物已经合规），想让英文原文回来就删掉产物再投。
 - 裁剪只作用于专栏产物：`.txt`（BBCode）与 `.md` 仍是完整双语，论坛那边不受影响。
 
-### 专栏开头摘要
+### 开头摘要
 
 B站「动态-专栏」只预览正文开头约 90 字（实测 93 字，见
 [`archive/2026-11-19-bilibili专栏-开头摘要实测.txt`](archive/2026-11-19-bilibili专栏-开头摘要实测.txt)），
 署名模块排在最前面时，读者每次看到的都是同一句「本文 AI 翻译……」提示，正文一个字都露不出来。
-所以**专栏**正文最前面会加一行 `摘要：…`（粗体标签 + 一句中文摘要）。这一行只由
-`convert_to_bili_html` / `convert_to_bili_opus` 产出，MCBBS 的 BBCode / Markdown 里没有摘要。
+所以 MCBBS 与 B站专栏正文最前面都会加一行 `摘要：…`（粗体标签 + 一句中文摘要）：
+`convert_to_bbcode` 输出 `[b]摘要：[/b]…`，`convert_to_markdown` 输出 `**摘要：**…`，
+`convert_to_bili_html` / `convert_to_bili_opus` 输出粗体标签。
 
 - **怎么生成**：翻译全部完成后，把标题 + 译文（跳过图片/代码块，最多 `summary.input_max_chars` 字）
   发给同一个翻译 API 总结一句，写进 JSON 的 `translated_summary` 字段。摘要只在 Python 侧联网时
-  才可能生成，转换器不联网，所以不能等排版时再算。`bilibili.enabled` 为 `false` 时**完全不生成**——
-  摘要没有使用者，不为每篇文章白花一次调用。
+  才可能生成，转换器不联网，所以不能等排版时再算。`bilibili.enabled` 与 `mcbbs.enabled` 都为
+  `false` 时**完全不生成**——摘要没有使用者，不为每篇文章白花一次调用。
 - **兜底**：摘要请求失败（含 `translate_text` 兜不住的请求异常）、返回为空，或 `summary.enabled`
   为 `false` 时，退回本地截取：优先正文前几段 `p` 块，整篇只有列表/标题时退而取这些块——
   摘要粗糙可以接受，开头空着不行，**任何情况下都不能因此跳过整篇文章**。这条兜底路径才按字数截
   （它本身就是一段截取）。
-- **顺序**：摘要 → 开头模块（署名等）→ 标题 → 元信息 → 正文。摘要必须第一个，「动态-专栏」才会显示它。
+- **顺序**：摘要 → 开头模块（署名等）→ 标题 → 元信息 → 正文。摘要必须第一个，「动态-专栏」才会显示它，
+  MCBBS 版则排在「【本文Ai翻译及Ai排版借助了：…】」署名模块前面。
 - **渲染**：摘要按纯文本处理（`**摘要：**` + 内容直接交给 Markdown 渲染器），**不走模块那套
-  BBCode→Markdown 解析**，否则模型输出里的 `[url=…]`、`[b]` 会被当成排版指令。
+  BBCode→Markdown 解析**，否则模型输出里的 `[url=…]`、`[b]` 会被当成排版指令；MCBBS BBCode 版
+  额外把摘要里的 `[` / `]` 转成全角，避免被论坛解析成 BBCode。
 - **老产物**：已有的 JSON 没有 `translated_summary`，重跑转换照旧开头，不会报错也不会补造；
   想让旧稿也有摘要，得重跑一次翻译（或在 JSON 里手写该字段后重跑转换）。
 - 同一个字段也会作为 B站 草稿的 `summary`（`bilibili.summary_max_chars` 截断，B站 字段本身的长度限制），
@@ -1041,8 +1044,8 @@ git diff --cached --quiet || {
 - **专栏投放范围**：`bilibili.publish_types`（默认版本发布类）与 `bilibili.exclude_sources`
   （默认排除 `feedback`）在投稿前过滤，官方 API 的快讯、时评与论坛式更新日志不会进专栏。
   两项留空即不过滤，被跳过的文章会在日志里逐条说明原因
-- **专栏开头摘要**：译文最前面会有一行 `摘要：…`，由翻译完成后的一次 API 总结生成
-  （`summary` 段与 `prompts.summarize_system`，见[专栏开头摘要](#专栏开头摘要)）。
+- **开头摘要**：MCBBS 与 B站专栏正文最前面会有一行 `摘要：…`，由翻译完成后的一次 API 总结生成
+  （`summary` 段与 `prompts.summarize_system`，见[开头摘要](#开头摘要)）。
   关掉 `summary.enabled` 或 API 总结失败时退回正文前几段截取。
   已有的旧 JSON 没有 `translated_summary`，补摘要需要重跑翻译
 - **专栏超链接**：只保留项目署名 `github.com/jiubook/MCTTK`，其余外链降级为纯文本

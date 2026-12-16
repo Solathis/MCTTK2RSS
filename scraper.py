@@ -114,7 +114,7 @@ DEFAULT_CONFIG = {
             "请将 Minecraft 新闻标题翻译成简体中文。要求：保留版本号/编号/专有名词的拼写，只输出译文标题。"
         ),
         "summarize_system": (
-            "你是 Minecraft 新闻编辑。下面是已翻译成简体中文的一篇文章，请写一句话摘要，用于专栏开头。\n"
+            "你是 Minecraft 新闻编辑。下面是已翻译成简体中文的一篇文章，请写一句话摘要，用于文章开头。\n"
             "要求：\n"
             "1. 只输出摘要本身：不要「摘要：」前缀、不要引号、不要解释\n"
             "2. 直接写内容，不要用「本文」「这篇文章」开头\n"
@@ -185,7 +185,7 @@ DEFAULT_CONFIG = {
         "verify_max_items": 20,
     },
     "summary": {
-        # 专栏开头的「摘要：…」（写进 JSON 的 translated_summary，只由 B站专栏渲染器使用）：
+        # 文章开头的「摘要：…」（写进 JSON 的 translated_summary，MCBBS 与 B站专栏共用）：
         # 「动态-专栏」的预览窗口实测只有约 90 字，署名模块占满之后读者每次看到的都是
         # 同一句 AI 提示；摘要放在最前面，预览里才有内容。
         "enabled": True,
@@ -2566,9 +2566,11 @@ def summarize_translated(blocks: list, title: str = "", config=None, glossary=No
     """
     cfg = config or _get_cfg()
     gls = glossary if glossary is not None else _get_glossary()
-    if not (cfg.get("bilibili") or {}).get("enabled"):
-        # 摘要只服务 B站专栏：专栏没开就别为每篇文章白花一次 API 调用
-        log_debug("[摘要] B站 专栏未启用，跳过摘要")
+    bili_enabled = bool((cfg.get("bilibili") or {}).get("enabled"))
+    mcbbs_enabled = bool((cfg.get("mcbbs") or {}).get("enabled"))
+    if not (bili_enabled or mcbbs_enabled):
+        # 摘要服务的两个平台都没开，就别为每篇文章白花一次 API 调用
+        log_debug("[摘要] MCBBS 与 B站专栏都未启用，跳过摘要")
         return ""
     summary_cfg = cfg.get("summary") or {}
     limit = _summary_setting(summary_cfg, "max_chars", 80)

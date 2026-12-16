@@ -1,6 +1,7 @@
 """mcttk/cli.py — 命令行入口、运行日志与配置摘要。"""
 
 import argparse
+import contextlib
 import glob
 import hashlib
 import io
@@ -32,8 +33,6 @@ from mcttk.pipeline.mcbbs import (
 from mcttk.pipeline.scrape import run_scrape
 
 PROJECT_DIR = PROJECT_ROOT
-
-load_dotenv(PROJECT_DIR)
 
 def load_main_config() -> dict:
     """加载统一配置"""
@@ -162,8 +161,17 @@ def main():
     parser.add_argument("--config", help="指定配置文件路径")
     args = parser.parse_args()
 
-    # 设置输出编码
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
+    # 环境变量在真正运行时才加载：import cli 不应该污染测试进程的环境。
+    load_dotenv(PROJECT_DIR)
+
+    # 设置输出编码；无 buffer 的宿主（测试替换的 sys.stdout 等）降级为 reconfigure。
+    if hasattr(sys.stdout, "buffer"):
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
+    else:
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if callable(reconfigure):
+            with contextlib.suppress(OSError, ValueError):
+                reconfigure(encoding='utf-8', line_buffering=True)
 
     # 初始化日志系统（级别/目录/保留天数可用环境变量覆盖，见 mcttk/core/log_setup.py）
     setup_logging()

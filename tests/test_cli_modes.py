@@ -60,6 +60,8 @@ class TestRunModeExclusion:
         monkeypatch.setattr(cli, "elapsed_since", lambda *a, **k: "0s")
         monkeypatch.setattr(cli, "run_post_only", lambda *a, **k: calls.append("post_only"))
         monkeypatch.setattr(cli, "run_post_only_bili", lambda *a, **k: calls.append("post_bili"))
+        load_dotenv_calls = []
+        monkeypatch.setattr(cli, "load_dotenv", lambda *a, **k: load_dotenv_calls.append(a))
 
         def fake_scrape(config, state_file, dry_run=False, stats=None):
             calls.append(("scrape", dry_run))
@@ -72,3 +74,4 @@ class TestRunModeExclusion:
         cli.main()
 
         assert calls == [("scrape", True)]
+        assert load_dotenv_calls

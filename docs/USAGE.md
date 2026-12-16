@@ -270,8 +270,8 @@ cookie 过期（投稿报 `-101` / `-111`）时重跑一次即可。然后在 `c
   （`java_snapshot` / `java_prerelease` / `java_rc` / `java_release` / `bedrock_beta` / `bedrock_release`）。
   模板默认是**版本发布类全放**，于是官方 API 的「快讯」（类型落到 `other`）和时评不会进专栏。
 - `exclude_sources`：不投专栏的来源，默认排除 `feedback`（论坛式的更新日志搬运）。
-  目前能区分的是 `minecraft_api` 与 `feedback`：版本清单（Piston manifest）补出来的文章
-  抓取阶段同样记成 `minecraft_api`，要按版本类型排除请用 `publish_types`。
+  目前能区分 `minecraft_api`、`version_manifest`（Piston 版本清单补齐）与 `feedback`；
+  旧版生成的产物里可能仍记为 `minecraft_api`，按来源排除时以产物里实际保存的 `source` 为准。
 - 两项**留空或删掉即不过滤**（老配置行为不变）；被跳过的文章会在日志里逐条写明原因。
 
 `bilibili.max_per_run`（默认 3）对全流程和 `--post-only` 都生效：单次运行最多投这么多篇，

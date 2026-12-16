@@ -804,6 +804,9 @@ python -m mcttk.tools.sync_glossary --tsv data/raw/latest.tsv   # 离线：用�
 python -m mcttk.tools.sync_glossary --no-index               # 不写 glossary/glossary.auto.index.json
 ```
 
+生成的两个公开词表文件会补齐 group/other 读权限（至少 `0644`），方便容器内非属主 UID
+读取；其它状态文件的权限不变。
+
 **数据源怎么选**：
 
 | 源 | 取自 | 新鲜度 | 适用 |

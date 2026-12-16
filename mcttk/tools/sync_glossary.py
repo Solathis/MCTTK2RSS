@@ -58,6 +58,23 @@ MCMETA_SOURCE_PAGE = "https://github.com/misode/mcmeta"
 DEFAULT_OUT = "glossary/glossary.auto.json"
 DEFAULT_INDEX_OUT = "glossary/glossary.auto.index.json"
 
+
+def _write_public_json(path: Path, payload, tmp_prefix: str) -> None:
+    """写公开词表产物并保留/补齐读权限。
+
+    原子写用 mkstemp 创建临时文件，替换后权限是 0600；容器以非属主 UID 运行时
+    会读不到词表。这里只给公开产物补 group/other 读权限，不动状态账本的权限。
+    """
+    mode = 0o644
+    if path.exists():
+        mode = (path.stat().st_mode & 0o777) | 0o044
+    save_json_atomic(str(path), payload, tmp_prefix)
+    try:
+        path.chmod(mode)
+    except OSError as e:
+        print(f"[词表] 无法设置读权限: {path}（{e}）", file=sys.stderr)
+
+
 # 只收"游戏世界名词"相关的命名空间。subtitles/commands/options/gui/death
 # 等命名空间放的是整句或 UI 文案，注入到新闻正文里有害无益。
 NS_WHITELIST = frozenset({
@@ -324,13 +341,13 @@ def main(argv: list[str] | None = None) -> int:
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    save_json_atomic(str(out), auto, ".glossary-")
+    _write_public_json(out, auto, ".glossary-")
     print(f"已写入 {out} ({out.stat().st_size / 1024:.0f} KB)")
 
     if not args.no_index:
         index_out = Path(args.index_out)
         index_out.parent.mkdir(parents=True, exist_ok=True)
-        save_json_atomic(str(index_out), index, ".glossary-index-")
+        _write_public_json(index_out, index, ".glossary-index-")
         print(f"已写入 {index_out} ({index_out.stat().st_size / 1024:.0f} KB)")
     return 0
 

@@ -551,6 +551,36 @@ class TestPendingBiliRetries:
         assert main._has_pending_bili_retries(_make_config(save_dir, enabled=False)) is False
 
 
+class TestCorruptFailureLedger:
+    def test_full_flow_stops_without_posting(self, save_dir):
+        item = _write_article(save_dir, "news_a")
+        ledger = save_dir / ".bili_failures.json"
+        ledger.write_text("{broken", encoding="utf-8")
+
+        result = main.run_post_bili([item], _make_config(save_dir))
+
+        assert result["success"] == 0
+        assert FakeBiliPoster.instances == []
+        assert ledger.read_text(encoding="utf-8") == "{broken", "坏账本必须原样保留，不能被空记录覆盖"
+
+    def test_post_only_stops_without_posting(self, save_dir):
+        _write_article(save_dir, "news_a")
+        (save_dir / ".posted_bili.json").write_text("[]", encoding="utf-8")
+        ledger = save_dir / ".bili_failures.json"
+        ledger.write_text("[]", encoding="utf-8")
+
+        result = main.run_post_only_bili(_make_config(save_dir))
+
+        assert result["success"] == 0
+        assert FakeBiliPoster.instances == []
+        assert ledger.read_text(encoding="utf-8") == "[]"
+
+    def test_pending_retries_check_fails_closed(self, save_dir):
+        (save_dir / ".bili_failures.json").write_text("{broken", encoding="utf-8")
+
+        assert main._has_pending_bili_retries(_make_config(save_dir)) is True
+
+
 class TestCliBiliDispatch:
     def _run_cli(self, monkeypatch, config, argv):
         monkeypatch.setattr(cli, "setup_logging", lambda *a, **k: None)

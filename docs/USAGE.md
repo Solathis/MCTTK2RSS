@@ -1156,6 +1156,8 @@ git diff --cached --quiet || {
   `retry.bili_publish_max_attempts` 次（含首次，默认 3）；`unknown` 结果不自动重投。
   保存草稿的读超时、连接重置、5xx 或「成功但没返回 aid/article_id」也按 `unknown` 处理，
   避免下一轮重复建草稿。
+  `.bili_failures.json` 存在但损坏、不可读或不是 JSON 对象时，本轮 B站发布直接中止并保留
+  原文件，不会当成空记录继续投稿。
   历史未投稿文章不会被基线或全流程自动纳入，仍由 `--post-only` 负责
 - **翻译丢译文**：批量翻译开启了结构化输出（`openai_compat.json_schema`），
   解析同时兼容 `{"translations": [...]}` / 裸数组、`translated_text` / `text` 两种字段名。

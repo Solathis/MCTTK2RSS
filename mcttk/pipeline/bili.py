@@ -34,6 +34,10 @@ _BILI_OPUS_SUFFIX = ".opus.json"
 
 _BILI_FAILURES_NAME = ".bili_failures.json"
 
+
+class BiliFailureLedgerError(ValueError):
+    """投稿失败记录读取/格式错误；发布决策必须中止，不能当成空记录。"""
+
 # 投稿必需的两块 cookie：SESSDATA=登录态，bili_jct=csrf。都缺就别开跑。
 _BILI_REQUIRED_COOKIES = ("SESSDATA", "bili_jct")
 
@@ -83,19 +87,24 @@ def _bili_failures_path(save_dir: str) -> str:
 
 
 def _load_bili_failures(save_dir: str) -> dict:
-    """读取运行期失败记录；坏文件只告警并按空记录处理。"""
+    """读取运行期失败记录。
+
+    只有文件不存在才返回空记录。文件存在但读不了、不是对象或 JSON 损坏时抛错：
+    里面的 unknown 是阻止自动重投的依据，当成空集合会重新提交结果不明的文章，
+    后续记账还会用空集合覆盖原文件。
+    """
     path = _bili_failures_path(save_dir)
-    if not os.path.isfile(path):
+    if not os.path.exists(path):
         return {}
+    if not os.path.isfile(path):
+        raise BiliFailureLedgerError(f"投稿失败记录不是普通文件: {path}")
     try:
         with open(path, encoding="utf-8-sig") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
-        log_warning("[专栏] 投稿失败记录读取失败，按空记录处理: %s（%s）", path, e)
-        return {}
+        raise BiliFailureLedgerError(f"读取投稿失败记录失败: {path}（{e}）") from e
     if not isinstance(data, dict):
-        log_warning("[专栏] 投稿失败记录不是对象，按空记录处理: %s", path)
-        return {}
+        raise BiliFailureLedgerError(f"投稿失败记录格式错误（应为对象）: {path}")
     return {str(stem): record for stem, record in data.items() if isinstance(record, dict)}
 
 
@@ -145,7 +154,12 @@ def _record_bili_failure(save_dir: str, stem: str, config: dict, *, error: str,
 
 
 def _clear_bili_failure(save_dir: str, stem: str) -> None:
-    failures = _load_bili_failures(save_dir)
+    try:
+        failures = _load_bili_failures(save_dir)
+    except BiliFailureLedgerError as e:
+        # 清理旧失败记录失败不影响已经成功的投稿；posted 已记账，不会再自动补投
+        log_warning("[专栏] 清理投稿失败记录失败: %s（%s）", stem, e)
+        return
     if stem not in failures:
         return
     failures.pop(stem, None)
@@ -183,7 +197,12 @@ def _has_pending_bili_retries(config: dict) -> bool:
     """
     if not (config.get("bilibili") or {}).get("enabled", False):
         return False
-    return bool(_bili_failure_items(config["output"]["save_dir"], "retry"))
+    try:
+        return bool(_bili_failure_items(config["output"]["save_dir"], "retry"))
+    except BiliFailureLedgerError as e:
+        # 让本轮进入发布入口由它记录错误并中止 B站发布；不能静默当成没有待办
+        log_error("[专栏] %s", e)
+        return True
 
 
 def _bili_renderer(config: dict) -> str:
@@ -531,6 +550,11 @@ def run_post_bili(processed: list, config: dict) -> dict:
 
     started = time.monotonic()
     save_dir = config["output"]["save_dir"]
+    try:
+        _load_bili_failures(save_dir)
+    except BiliFailureLedgerError as e:
+        log_error("[专栏] %s，本轮不投稿", e)
+        return result
 
     missing = _bili_cookie_missing(bili_cfg)
     if missing:
@@ -601,6 +625,11 @@ def run_post_only_bili(config: dict, backfill: bool = False) -> dict:
         return result
 
     save_dir = config["output"]["save_dir"]
+    try:
+        _load_bili_failures(save_dir)
+    except BiliFailureLedgerError as e:
+        log_error("[专栏] %s，本轮不投稿", e)
+        return result
     items = _bili_news_items(save_dir)
     if not items:
         log_warning("[专栏] output 目录没有可投稿的文章（需要 news_*.json）: %s", save_dir)

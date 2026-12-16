@@ -110,10 +110,18 @@ def build_poster_config(full_config: dict | None) -> dict:
         mcbbs = full_config.get("mcbbs") or {}
         if isinstance(mcbbs, dict):
             for key in cfg:
-                if key in mcbbs and mcbbs[key]:
-                    cfg[key] = mcbbs[key]
-            if isinstance(mcbbs.get("attach_json"), bool):
-                cfg["attach_json"] = mcbbs["attach_json"]
+                if key not in mcbbs:
+                    continue
+                value = mcbbs[key]
+                if value is None:
+                    continue
+                if key == "base_url" and not (isinstance(value, str) and value.strip()):
+                    continue
+                if key == "forum_fid" and (
+                    isinstance(value, bool) or not isinstance(value, int)
+                ):
+                    continue
+                cfg[key] = value
             # highlight 是带默认值的嵌套段，整体覆盖会把默认色板冲掉，单独合并
             cfg["highlight"] = _merge_highlight(mcbbs.get("highlight"))
         cfg["notify"] = full_config.get("notify") or {}

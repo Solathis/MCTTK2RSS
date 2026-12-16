@@ -6,7 +6,12 @@ import pytest
 import requests
 
 import mcttk.publish.mcbbs.login as mcbbs_login
-from mcttk.publish.mcbbs.config import DEFAULT_LOGIN_RETRY, LOGIN_TIMEOUT, load_poster_config
+from mcttk.publish.mcbbs.config import (
+    DEFAULT_LOGIN_RETRY,
+    LOGIN_TIMEOUT,
+    build_poster_config,
+    load_poster_config,
+)
 from mcttk.publish.mcbbs.login import (
     LoginRejected,
     LoginRetryable,
@@ -219,6 +224,15 @@ class TestHttpConfig:
         }), encoding="utf-8")
 
         assert load_poster_config(str(path))["attach_json"] is False
+
+    def test_zero_forum_fid_and_false_attach_json_not_dropped(self):
+        cfg = build_poster_config({
+            "mcbbs": {"forum_fid": 0, "attach_json": False, "base_url": ""},
+        })
+
+        assert cfg["forum_fid"] == 0
+        assert cfg["attach_json"] is False
+        assert cfg["base_url"] == "https://www.mcbbs.co"
 
 
 class TestCaptchaLogin:

@@ -292,7 +292,15 @@ def parse_article_page(article_url, config=None):
             text = re.sub(r"\s+", " ", text or "").strip()
             if not text:
                 return None
-            return hashlib.sha1(text.encode("utf-8")).hexdigest()  # noqa: S324
+            # 文字相同但链接/图片目标不同的容器不是重复内容，签名必须带上 URL。
+            links = []
+            for node in tag.find_all(True):
+                for attr in ("href", "src", "data-src"):
+                    value = str(node.get(attr) or "").strip()
+                    if value:
+                        links.append(f"{node.name}:{attr}={value}")
+            payload = "\n".join([text, *links])
+            return hashlib.sha1(payload.encode("utf-8")).hexdigest()  # noqa: S324
 
         candidates = []
         intro = soup.find("div", class_="article-text")

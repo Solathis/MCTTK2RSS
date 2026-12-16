@@ -134,7 +134,7 @@ def extract_blocks_in_order(container: Tag, blocks: list, base_url: str = ""):
                 add_code_block(code_text.replace('\t', '  '))
             return
         if tag_name == "img":
-            add_img_block(node.get("src"), node.get("alt", ""))
+            add_img_block(node.get("src") or node.get("data-src"), node.get("alt", ""))
             return
         if tag_name in ("ul", "ol"):
             def process_list(list_node, indent_level=0):

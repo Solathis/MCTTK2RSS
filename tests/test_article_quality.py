@@ -84,6 +84,29 @@ class TestUnsafeLinks:
 
         assert blocks[0]["source_text"] == "[链接](https://example.com/a)"
 
+    def test_standalone_img_falls_back_to_data_src(self):
+        soup = BeautifulSoup('<img data-src="https://img.example/a.png" alt="x">', "html.parser")
+        blocks = []
+        extract_blocks_in_order(soup, blocks)
+
+        assert blocks[0]["meta"]["src"] == "https://img.example/a.png"
+
+
+class TestContainerDedup:
+    def test_same_text_with_different_links_is_not_deduplicated(self, monkeypatch):
+        html = (
+            '<h1>标题</h1>'
+            '<div class="article-section"><p><a href="/first">Download</a></p></div>'
+            '<div class="article-section"><p><a href="/second">Download</a></p></div>'
+        )
+        monkeypatch.setattr(scraper.requests, "get", lambda *a, **k: _Response(html))
+
+        result = scraper.parse_article_page("https://example.com/a", config=_config())
+
+        assert result is not None
+        texts = "\n".join(block["source_text"] for block in result["blocks"])
+        assert "/first" in texts and "/second" in texts
+
 
 class TestFullTranslationFailure:
     def test_helper_detects_all_blocks_failed(self):

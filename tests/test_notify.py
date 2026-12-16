@@ -781,6 +781,40 @@ class TestRecheckMcbbs:
         assert result["queued"] == 1
         assert calls == [("https://alternate.example", 6969)]
 
+    def test_probe_preserves_deployment_path_from_post_url(self, tmp_path, monkeypatch):
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        url = "https://forum.example/bbs/thread-6969-1-1.html"
+        notify.enqueue_mcbbs_notification(config, "news_a", json_path, url, now=5000)
+        calls = []
+        self._probe(monkeypatch, True, calls)
+
+        result = notify.recheck_pending(config)
+
+        assert result["queued"] == 1
+        assert calls == [("https://forum.example/bbs", 6969)]
+
+    def test_budget_skipped_entries_move_after_attempted(self, tmp_path, monkeypatch):
+        config = _config(tmp_path)
+        for index, stem in enumerate(("news_a", "news_b", "news_c")):
+            json_path = _write_article(tmp_path, stem=stem, title=f"标题{stem}")
+            notify.enqueue_mcbbs_notification(
+                config, stem, json_path,
+                f"https://www.mcbbs.co/thread-{7000 + index}-1-1.html",
+                now=5000,
+            )
+        calls = []
+        self._probe(monkeypatch, False, calls)
+        values = iter([0.0, 5.0, 11.0, 11.0, 11.0])
+        monkeypatch.setattr(notify, "_MCBBS_PROBE_BUDGET_SECONDS", 10.0)
+        monkeypatch.setattr(notify.time, "monotonic", lambda: next(values))
+
+        result = notify.recheck_pending(config)
+
+        assert result["pending"] == 3
+        assert calls == [("https://www.mcbbs.co", 7000)]
+        assert list(_pending(tmp_path)) == ["news_b", "news_c", "news_a"]
+
     def test_missing_thread_link_uses_effective_base_url(self, tmp_path, monkeypatch):
         config = _config(tmp_path)
         json_path = _write_article(tmp_path)

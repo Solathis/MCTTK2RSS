@@ -88,7 +88,13 @@ def _mcbbs_base_url(config: dict, url: str = "", stored: str = "") -> str:
     """MCBBS 站点根地址：优先取实际帖子链接的站点，其次发帖时的有效地址，最后配置文件。"""
     parsed = urllib.parse.urlsplit(str(url or ""))
     if parsed.scheme and parsed.netloc:
-        return f"{parsed.scheme}://{parsed.netloc}"
+        # 兼容部署在子路径下的站点（如 https://forum.example/bbs/thread-...）：
+        # 去掉 /thread-<tid>... 之后保留前面的部署路径，否则探测会打到根路径。
+        prefix = ""
+        match = _MCBBS_THREAD_RE.search(parsed.path)
+        if match:
+            prefix = parsed.path[:match.start()].rstrip("/")
+        return f"{parsed.scheme}://{parsed.netloc}{prefix}"
     hint = str(stored or "").strip().rstrip("/")
     if hint:
         return hint
@@ -484,7 +490,8 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
     resolved: set[str] = set()
     updated: dict[str, dict] = {}
     probe_deadline = time.monotonic() + _MCBBS_PROBE_BUDGET_SECONDS
-    probe_skipped = False
+    probe_skipped_stems: list[str] = []
+    probe_attempted_stems: list[str] = []
     for stem, entry in pending.items():
         if not isinstance(entry, dict):
             if not _still_current(save_dir, stem, entry):
@@ -530,8 +537,9 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
                 mcbbs_status = "unknown"
             elif time.monotonic() >= probe_deadline:
                 mcbbs_status = "unknown"
-                probe_skipped = True
+                probe_skipped_stems.append(stem)
             else:
+                probe_attempted_stems.append(stem)
                 visible = _mcbbs_visible(
                     config, mcbbs_url, str(entry.get("mcbbs_base_url") or ""),
                 )
@@ -573,23 +581,30 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
                 if changed and _still_current(save_dir, stem, original):
                     updated[stem] = entry
                 continue
-            if not _still_current(save_dir, stem, original):
-                log_warning("[通知] 待审核条目已被更新，跳过本次交付: %s", stem)
-                continue
             text = build_message(entry.get("title"), entry.get("summary"), urls=urls)
-            if write_inbox(inbox, stem, text):
-                resolved.add(stem)
-                result["queued"] += 1
-            elif changed and _still_current(save_dir, stem, original):
-                updated[stem] = entry
+            try:
+                with _queue_lock(save_dir):
+                    if not _still_current(save_dir, stem, original):
+                        log_warning("[通知] 待审核条目已被更新，跳过本次交付: %s", stem)
+                        continue
+                    if write_inbox(inbox, stem, text):
+                        resolved.add(stem)
+                        result["queued"] += 1
+                    elif changed and _still_current(save_dir, stem, original):
+                        updated[stem] = entry
+            except OSError as exc:
+                log_warning("[通知] 交付前获取队列锁失败: %s（%s）", stem, exc)
+                if changed and _still_current(save_dir, stem, original):
+                    updated[stem] = entry
             continue
 
         if changed and _still_current(save_dir, stem, original):
             updated[stem] = entry
 
-    if probe_skipped:
+    if probe_skipped_stems:
         log_warning("[通知] MCBBS 可见性探测超过本轮预算，剩余条目留到下轮")
-    if resolved or updated:
+    rotate_probes = bool(probe_skipped_stems and probe_attempted_stems)
+    if resolved or updated or rotate_probes:
         try:
             with _queue_lock(save_dir):
                 current = load_pending(save_dir)
@@ -605,6 +620,14 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
                 for stem, new_entry in updated.items():
                     if current.get(stem) == pending.get(stem):
                         current[stem] = new_entry
+                        changed_count += 1
+                if rotate_probes:
+                    moved = {}
+                    for stem in probe_attempted_stems:
+                        if stem in current:
+                            moved[stem] = current.pop(stem)
+                    if moved:
+                        current.update(moved)
                         changed_count += 1
                 if changed_count:
                     save_pending(save_dir, current)

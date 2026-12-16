@@ -5,7 +5,7 @@ import os
 import pytest
 
 import main
-import poster
+import mcbbs
 
 
 class FakePoster:
@@ -57,8 +57,8 @@ def _assert_paths_match_stems(tmp_path, records):
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
-    monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
-    monkeypatch.setattr(poster, "load_poster_config", lambda *a, **k: {
+    monkeypatch.setattr(mcbbs, "MCBBSPoster", FakePoster)
+    monkeypatch.setattr(mcbbs, "load_poster_config", lambda *a, **k: {
         "base_url": "https://www.mcbbs.co",
         "forum_fid": 45,
     })
@@ -112,7 +112,7 @@ class TestBackfillQueue:
 
     def test_login_failure_marks_whole_queue_failed(self, env, monkeypatch):
         tmp_path, config = env
-        monkeypatch.setattr(poster, "MCBBSPoster", FailingLoginPoster)
+        monkeypatch.setattr(mcbbs, "MCBBSPoster", FailingLoginPoster)
         new_txt, new_json = _seed(tmp_path, "news_new")
         _seed(tmp_path, "news_old")
         _write_posted(tmp_path)
@@ -168,7 +168,7 @@ class TestConfigPath:
             captured["path"] = config_path
             return {"base_url": "https://www.mcbbs.co", "forum_fid": 45}
 
-        monkeypatch.setattr(poster, "load_poster_config", fake_loader)
+        monkeypatch.setattr(mcbbs, "load_poster_config", fake_loader)
         main.run_post([("news_new", new_txt, new_json)], config, config_path="custom.json")
 
         assert captured["path"] == "custom.json"
@@ -183,7 +183,7 @@ class TestConfigPath:
             captured["path"] = config_path
             return {"base_url": "https://www.mcbbs.co", "forum_fid": 45}
 
-        monkeypatch.setattr(poster, "load_poster_config", fake_loader)
+        monkeypatch.setattr(mcbbs, "load_poster_config", fake_loader)
         main.run_post_only(config, config_path="custom.json")
 
         assert captured["path"] == "custom.json"

@@ -393,8 +393,9 @@ tail -f "logs/mcttk_$(date +%F).log"
   `output/.posted_bili.json`，再在宿主机跑
   `docker exec mcttk-scraper python main.py --post-only --publish bilibili --bili-backfill`
 - 状态文件 `output/.state.json`、`output/.posted.json`、`output/.posted_bili.json`
-  与通知队列 `output/.notify_pending.json` 持久化保存在宿主机；`output/notify/` 是 pushrelay
-  的共享目录（inbox/sent/failed），备份 `output/` 时一并带走
+  与通知队列/账本 `output/.notify_pending.json`、`output/.notify_ledger.json`、通知帖子身份
+  `output/.mcbbs_posts.json`、`output/.bili_posts.json` 持久化保存在宿主机；`output/notify/`
+  是 pushrelay 的共享目录（inbox/sent/failed），备份 `output/` 时一并带走
 - 删除 `output/.state.json` 会导致重新处理所有新闻，谨慎操作
 - 环境变量优先级高于 `config.json`，敏感信息建议通过环境变量传入
 - 日志文件保存在 `logs/` 目录，格式为 `mcttk_YYYY-MM-DD.log`，默认保留 90 天

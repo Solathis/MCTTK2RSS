@@ -216,6 +216,7 @@
   "notify": {
     "enabled": false,
     "inbox_dir": "notify/inbox",
-    "summary_max_chars": 200
+    "summary_max_chars": 200,
+    "pending_max_age_hours": 168
   }
 }

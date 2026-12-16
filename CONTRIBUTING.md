@@ -65,9 +65,21 @@ MCTTK/
 ├── main.py                    # 编排器：串联爬取→翻译→转换→发布
 ├── scraper.py                 # 爬取与翻译模块（含 Feedback 爬虫）
 ├── converter.py               # JSON → BBCode/Markdown/专栏产物 转换器
-├── poster.py                  # MCBBS 发帖模块（含验证码识别）
+├── poster.py                  # MCBBS 发帖兼容入口（旧命令仍可用）
+├── mcbbs/                     # MCBBS 发帖模块（包）
+│   ├── config.py              # 配置默认值、色板与配置加载
+│   ├── login.py               # 登录与验证码
+│   ├── forum.py               # 帖子/版块列表解析与游客探测
+│   ├── records.py             # 帖子记录时间与产物反查
+│   ├── highlight.py           # 高亮、加粗收敛与补高亮流程
+│   ├── identity.py            # 通知专用帖子身份（与高亮记录解耦）
+│   ├── posting.py             # 发帖标题、分类与 BBCode 辅助
+│   ├── poster.py              # MCBBSPoster 会话、上传与发帖方法
+│   ├── models.py              # 发帖与列表数据结构
+│   └── cli.py                 # 独立命令行入口（python -m mcbbs）
 ├── bili/                     # B站专栏（包）：投稿器 + 两套正文渲染器
 │   ├── poster.py              # 创作中心 web 接口投稿（cookie 会话 + 图片重托管）
+│   ├── identity.py            # 通知专用稿件身份与摘要快照
 │   ├── html.py                # 渲染器①：老接口的 HTML 正文（真机验证过的路径）
 │   └── opus.py                # 渲染器②：新版编辑器的 eva3 段落正文
 ├── utils.py                   # 公共工具：路径常量、MODULE_TYPE_MAP、classify_article_type
@@ -96,7 +108,10 @@ MCTTK/
 │   ├── .posted.json           # MCBBS 发布状态
 │   ├── .posted_bili.json      # B站专栏投稿状态
 │   ├── .mcbbs_threads.json    # MCBBS 帖子记录（tid / 高亮 / 审核状态）
+│   ├── .mcbbs_posts.json      # MCBBS 通知专用帖子身份（发帖响应确认 / 待标题补查）
+│   ├── .bili_posts.json       # B站通知专用稿件身份与摘要快照
 │   ├── .notify_pending.json   # 待审核确认的群推送队列
+│   ├── .notify_ledger.json    # 通知交付账本（已交付 stem / 各平台处理位置）
 │   ├── notify/                # pushrelay 共享目录（inbox/sent/failed，不入库）
 │   ├── news_*.json            # 翻译后的文章数据
 │   ├── news_*.txt             # BBCode 格式（用于 MCBBS）
@@ -180,7 +195,7 @@ MCTTK/
 ### 布局与依赖方向
 
 - 仓库以**平铺布局**为主：通用模块在根目录，没有 `src/`；只有成组的专用模块才建包
-  （目前只有 `bili/`）。新增通用模块放根目录，平台专用模块放对应包内。
+  （目前有 `bili/` 与 `mcbbs/`）。新增通用模块放根目录，平台专用模块放对应包内。
 - 依赖方向单一：`main` → `scraper` / `converter` / `poster` → `utils` / `log_setup`。
   反向导入（`scraper` 里 import `main`）一律禁止。
 - 新增公共逻辑先看 `utils.py` 是否已有；同一段逻辑出现第二次就抽出去。
@@ -296,7 +311,7 @@ python converter.py news.json --bbcode-only  # 仅输出 BBCode
 python converter.py news.json --markdown-only
 ```
 
-### poster.py
+### mcbbs/（MCBBS 发帖）
 
 - `MCBBSPoster` — 发帖器类
   - `login()` — 登录 MCBBS（验证码流程内最多尝试 5 次；整体登录失败会按 `retry.login` 换新会话重试）
@@ -314,6 +329,8 @@ python converter.py news.json --markdown-only
   - `highlight_status(records)` — 记录与站点现状逐条对照（只读）
 - `probe_thread(base, tid)` — 游客视角探测帖子是否可见（`ThreadProbe.visible` 为
   `True`/`False`/`None` 探测失败），顺带取出面包屑里的版块 `fid` 与版块名，用于排除回收区
+- 实现按职责拆在 `mcbbs/` 包内；根目录 `poster.py` 只保留旧命令与旧导入路径的兼容入口，
+  新代码请直接从 `mcbbs` 导入。
 
 ### bili/poster.py
 

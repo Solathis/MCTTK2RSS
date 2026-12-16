@@ -1,10 +1,14 @@
 """test_poster_login.py — MCBBS 登录：验证码页定位、失败重试与排查证据落盘"""
 import json
+import time
 
 import pytest
+import requests
 
-import poster
-from poster import LoginRejected, LoginRetryable, MCBBSPoster
+import mcbbs.login as mcbbs_login
+from mcbbs.config import DEFAULT_LOGIN_RETRY, LOGIN_TIMEOUT, load_poster_config
+from mcbbs.login import LoginRejected, LoginRetryable, _login_with_captcha, _scrub_login_html
+from mcbbs.poster import MCBBSPoster
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"
@@ -22,7 +26,7 @@ class FakeResponse:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise poster.requests.HTTPError(f"HTTP {self.status_code}")
+            raise requests.HTTPError(f"HTTP {self.status_code}")
 
 
 class ScriptedSession:
@@ -90,8 +94,8 @@ def _make_poster(max_attempts: int = 3, wait_seconds: int = 0) -> MCBBSPoster:
 def _isolated_login_env(monkeypatch, tmp_path):
     """登录失败的证据会落盘、验证码会写 captcha.png，全部挪到临时目录。"""
     logs = tmp_path / "logs"
-    monkeypatch.setattr(poster, "_login_debug_dir", lambda: str(logs))
-    monkeypatch.setattr(poster.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(mcbbs_login, "_login_debug_dir", lambda: str(logs))
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
     monkeypatch.chdir(tmp_path)
     return logs
 
@@ -106,7 +110,7 @@ class TestLoginRetry:
                 ("GET", "forum.php", FakeResponse(_forum_page())),
             ]),
         ]
-        monkeypatch.setattr(poster, "_make_session", lambda: sessions.pop(0))
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: sessions.pop(0))
 
         p = _make_poster(max_attempts=2)
         assert p.login() is True
@@ -117,7 +121,7 @@ class TestLoginRetry:
             ScriptedSession([("GET", "action=login", FakeResponse("<html>请稍后访问</html>"))]),
             ScriptedSession([("GET", "action=login", FakeResponse("<html>请稍后访问</html>"))]),
         ]
-        monkeypatch.setattr(poster, "_make_session", lambda: sessions.pop(0))
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: sessions.pop(0))
 
         p = _make_poster(max_attempts=2)
         with pytest.raises(LoginRetryable, match="formhash"):
@@ -129,7 +133,7 @@ class TestLoginRetry:
             ("GET", "action=login", FakeResponse(_login_page())),
             ("POST", "loginsubmit=yes", FakeResponse('<div id="messagetext">密码错误</div>')),
         ])
-        monkeypatch.setattr(poster, "_make_session", lambda: session)
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: session)
 
         p = _make_poster(max_attempts=3)
         with pytest.raises(LoginRejected, match="密码错误"):
@@ -149,7 +153,7 @@ class TestLoginRetry:
                 ("GET", "forum.php", FakeResponse(_forum_page())),
             ]),
         ]
-        monkeypatch.setattr(poster, "_make_session", lambda: sessions.pop(0))
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: sessions.pop(0))
 
         assert _make_poster(max_attempts=2).login() is True
         assert sessions == []
@@ -160,16 +164,16 @@ class TestLoginRetry:
             ("POST", "loginsubmit=yes", FakeResponse("欢迎您回来")),
             ("GET", "forum.php", FakeResponse(_forum_page())),
         ])
-        monkeypatch.setattr(poster, "_make_session", lambda: session)
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: session)
 
         assert _make_poster().login() is True
         assert session.calls
-        assert all(kwargs.get("timeout") == poster.LOGIN_TIMEOUT for _, _, kwargs in session.calls)
+        assert all(kwargs.get("timeout") == LOGIN_TIMEOUT for _, _, kwargs in session.calls)
 
 
 class TestCaptchaLogin:
     def test_uses_hash_from_failed_login_response(self, monkeypatch):
-        monkeypatch.setattr(poster, "_init_ocr", lambda: FakeOcr())
+        monkeypatch.setattr(mcbbs_login, "_init_ocr", lambda: FakeOcr())
         failed = FakeResponse(_captcha_form())
         session = ScriptedSession([
             ("GET", "mod=seccode", FakeResponse(content=b"\x89PNG" + b"0" * 200)),
@@ -177,7 +181,7 @@ class TestCaptchaLogin:
             ("GET", "forum.php", FakeResponse(_forum_page())),
         ])
 
-        formhash = poster._login_with_captcha(session, BASE, "user", "secret", "", failed)
+        formhash = _login_with_captcha(session, BASE, "user", "secret", "", failed)
 
         assert formhash == FORUM_FORMHASH
         # 验证码 hash 直接取自失败的登录响应，没有再去 GET 登录页
@@ -186,10 +190,10 @@ class TestCaptchaLogin:
         image_urls = [url for method, url, _ in session.calls
                       if method == "GET" and "mod=seccode" in url]
         assert image_urls and f"idhash={CAPTCHA_IDHASH}" in image_urls[0]
-        assert all(kwargs.get("timeout") == poster.LOGIN_TIMEOUT for _, _, kwargs in session.calls)
+        assert all(kwargs.get("timeout") == LOGIN_TIMEOUT for _, _, kwargs in session.calls)
 
     def test_captcha_rejection_is_not_retried(self, monkeypatch):
-        monkeypatch.setattr(poster, "_init_ocr", lambda: FakeOcr())
+        monkeypatch.setattr(mcbbs_login, "_init_ocr", lambda: FakeOcr())
         session = ScriptedSession([
             ("GET", "action=login", FakeResponse(_login_page())),
             ("POST", "loginsubmit=yes", FakeResponse(_captcha_form())),
@@ -202,7 +206,7 @@ class TestCaptchaLogin:
             clients.append(session)
             return session
 
-        monkeypatch.setattr(poster, "_make_session", make_session)
+        monkeypatch.setattr(mcbbs_login, "_make_session", make_session)
 
         with pytest.raises(LoginRejected, match="密码错误"):
             _make_poster(max_attempts=3).login()
@@ -217,7 +221,7 @@ class TestCaptchaLogin:
         ])
 
         with pytest.raises(LoginRetryable, match="验证码 hash"):
-            poster._login_with_captcha(session, BASE, "user", "secret", "", failed)
+            _login_with_captcha(session, BASE, "user", "secret", "", failed)
 
         dumps = list(_isolated_login_env.glob("mcbbs_login_*.html"))
         assert dumps, "取不到验证码 hash 时必须把页面落盘，否则没法排查站点改版"
@@ -234,7 +238,7 @@ class TestEvidenceRedaction:
             '<a href="?auth=bbb-ccc_ddd=efg&y=2">b</a>'
         )
 
-        scrubbed = poster._scrub_login_html(html)
+        scrubbed = _scrub_login_html(html)
 
         assert "abc-DEF_123" not in scrubbed
         assert "bbb-ccc_ddd" not in scrubbed
@@ -249,15 +253,15 @@ class TestLoginRetryConfig:
             "retry": {"login": {"max_attempts": 5, "wait_seconds": 0}},
         }), encoding="utf-8")
 
-        cfg = poster.load_poster_config(str(path))
+        cfg = load_poster_config(str(path))
 
         assert cfg["login_retry"] == {"max_attempts": 5, "wait_seconds": 0}
         assert MCBBSPoster(cfg)._login_retry_policy() == (5, 0)
 
     def test_defaults_when_config_missing(self, tmp_path):
-        cfg = poster.load_poster_config(str(tmp_path / "missing.json"))
+        cfg = load_poster_config(str(tmp_path / "missing.json"))
 
-        assert cfg["login_retry"] == poster.DEFAULT_LOGIN_RETRY
+        assert cfg["login_retry"] == DEFAULT_LOGIN_RETRY
         assert MCBBSPoster(cfg)._login_retry_policy() == (3, 10)
 
     def test_clamps_invalid_values(self):

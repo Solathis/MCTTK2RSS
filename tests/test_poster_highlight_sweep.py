@@ -3,10 +3,15 @@ import json
 import time
 
 import pytest
+import requests
 
 import main
-import poster
-from poster import MCBBSPoster
+import mcbbs
+import mcbbs.config as mcbbs_config
+import mcbbs.forum as mcbbs_forum
+import mcbbs.highlight as mcbbs_highlight
+import mcbbs.models as mcbbs_models
+from mcbbs.poster import MCBBSPoster
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"
@@ -17,7 +22,7 @@ FAIL_RESPONSE = "<script>errorhandle_mods('抱歉，您没有权限执行此操�
 @pytest.fixture(autouse=True)
 def _no_sleep(monkeypatch):
     """翻页/重试的 sleep 在测试里没有意义，直接跳过。"""
-    monkeypatch.setattr(poster.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +40,7 @@ class FakeResponse:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise poster.requests.HTTPError(f"HTTP {self.status_code}")
+            raise requests.HTTPError(f"HTTP {self.status_code}")
 
 
 class SweepSession:
@@ -104,7 +109,7 @@ def _make_poster(session=None) -> MCBBSPoster:
 
 def _probe(visible, forum=None, fid=None):
     """构造探测结果；forum 是面包屑文本，用来验证版块排除。"""
-    return poster.ThreadProbe(visible, forum_fid=fid, crumb=forum or "")
+    return mcbbs_models.ThreadProbe(visible, forum_fid=fid, crumb=forum or "")
 
 
 def _visible(*_args, **_kwargs):
@@ -145,7 +150,7 @@ def _list_html(*rows) -> str:
 class TestMyThreadsParser:
     def test_parses_both_link_styles_and_dedupes(self):
         html = _list_html((6816, "TwitchCon 揭晓 2027 年首个游戏更新"), (6815, "The Humblers 觉醒"))
-        threads = poster._parse_my_threads(html)
+        threads = mcbbs_forum._parse_my_threads(html)
         assert [(item.tid, item.title) for item in threads] == [
             (6816, "TwitchCon 揭晓 2027 年首个游戏更新"),
             (6815, "The Humblers 觉醒"),
@@ -155,7 +160,7 @@ class TestMyThreadsParser:
     def test_static_links_and_entities(self):
         html = ('<a href="thread-6808-1-1.html" class="s xst">'
                 "Minecraft 26.4 &amp; 快照 9 [AI翻译]</a>")
-        threads = poster._parse_my_threads(html)
+        threads = mcbbs_forum._parse_my_threads(html)
         assert [(item.tid, item.title) for item in threads] == [
             (6808, "Minecraft 26.4 & 快照 9 [AI翻译]")
         ]
@@ -163,20 +168,20 @@ class TestMyThreadsParser:
     def test_recy_class_marks_deleted(self):
         """站点的删除线就是 class="recy"（style_3_home_space.css 里定义了 line-through）。"""
         html = _list_html((6710, "Minecraft 电影建造挑战投票活动 [AI翻译]", "query", "", True))
-        assert poster._parse_my_threads(html)[0].recy is True
+        assert mcbbs_forum._parse_my_threads(html)[0].recy is True
 
     def test_inline_line_through_also_marks_deleted(self):
         html = ('<a href="thread-6711-1-1.html" class="s xst" '
                 'style="text-decoration: line-through">旧帖</a>')
-        assert poster._parse_my_threads(html)[0].recy is True
+        assert mcbbs_forum._parse_my_threads(html)[0].recy is True
 
     def test_del_wrapper_marks_deleted(self):
         html = '<a href="thread-6712-1-1.html" class="s xst"><del>旧帖</del></a>'
-        assert poster._parse_my_threads(html)[0].recy is True
+        assert mcbbs_forum._parse_my_threads(html)[0].recy is True
 
     def test_forum_name_and_fid_taken_from_row(self):
         html = _list_html((6713, "帖子标题", "query", "块讯回收区"))
-        item = poster._parse_my_threads(html)[0]
+        item = mcbbs_forum._parse_my_threads(html)[0]
         assert item.forum_name == "块讯回收区"
         assert item.forum_fid == 45
         assert item.recy is False
@@ -184,58 +189,58 @@ class TestMyThreadsParser:
     def test_ignores_links_without_title_text(self):
         html = ('<a href="forum.php?mod=viewthread&tid=6816&highlight=x"></a>'
                 '<a href="forum.php?mod=redirect&tid=6816&goto=lastpost">12</a>')
-        assert poster._parse_my_threads(html) == []
+        assert mcbbs_forum._parse_my_threads(html) == []
 
     def test_unknown_markup_returns_empty(self):
-        assert poster._parse_my_threads("<html><body>登录后查看</body></html>") == []
+        assert mcbbs_forum._parse_my_threads("<html><body>登录后查看</body></html>") == []
 
 
 class TestThreadProbe:
     def test_visible_page(self, monkeypatch):
-        monkeypatch.setattr(poster.requests, "Session", lambda: SweepSession(
+        monkeypatch.setattr(requests, "Session", lambda: SweepSession(
             '<div id="pt"><a href="forum-news-1.html">幻翼块讯</a> '
             '<a href="forum.php?mod=forumdisplay&amp;fid=45&amp;filter=typeid">[块讯]</a></div>'
             '<span id="thread_subject">标题</span>'))
-        probe = poster.probe_thread(BASE, 6808)
+        probe = mcbbs_forum.probe_thread(BASE, 6808)
         assert probe.visible is True
         assert probe.forum_fid == 45
         assert "幻翼块讯" in probe.crumb
 
     def test_nested_breadcrumb_uses_deepest_forum(self, monkeypatch):
         """面包屑有多级版块时取最后一级，否则排除子版块的规则永远匹配不上。"""
-        monkeypatch.setattr(poster.requests, "Session", lambda: SweepSession(
+        monkeypatch.setattr(requests, "Session", lambda: SweepSession(
             '<div id="pt"><a href="forum.php?mod=forumdisplay&amp;fid=44">幻翼块讯</a> '
             '<a href="forum.php?mod=forumdisplay&amp;fid=46">块讯回收区</a></div>'
             '<span id="thread_subject">标题</span>'))
-        probe = poster.probe_thread(BASE, 6808)
+        probe = mcbbs_forum.probe_thread(BASE, 6808)
         assert probe.forum_fid == 46
-        assert poster._forum_excluded(probe.crumb, probe.forum_fid, ["块讯回收区"])
+        assert mcbbs_forum._forum_excluded(probe.crumb, probe.forum_fid, ["块讯回收区"])
 
     def test_404_means_not_visible(self, monkeypatch):
         class NotFoundSession(SweepSession):
             def get(self, url, **kwargs):
                 return FakeResponse("<title>提示信息</title>", status_code=404)
 
-        monkeypatch.setattr(poster.requests, "Session", lambda: NotFoundSession())
-        assert poster.probe_thread(BASE, 999999).visible is False
+        monkeypatch.setattr(requests, "Session", lambda: NotFoundSession())
+        assert mcbbs_forum.probe_thread(BASE, 999999).visible is False
 
     def test_page_without_thread_subject_means_not_visible(self, monkeypatch):
-        monkeypatch.setattr(poster.requests, "Session", lambda: SweepSession(
+        monkeypatch.setattr(requests, "Session", lambda: SweepSession(
             "<h1>提示信息</h1><p>请先登录</p>"))
-        assert poster.probe_thread(BASE, 6808).visible is False
+        assert mcbbs_forum.probe_thread(BASE, 6808).visible is False
 
     def test_network_error_is_unknown(self, monkeypatch):
         class BoomSession(SweepSession):
             def get(self, url, **kwargs):
-                raise poster.requests.ConnectionError("boom")
+                raise requests.ConnectionError("boom")
 
-        monkeypatch.setattr(poster.requests, "Session", lambda: BoomSession())
-        assert poster.probe_thread(BASE, 6808).visible is None
+        monkeypatch.setattr(requests, "Session", lambda: BoomSession())
+        assert mcbbs_forum.probe_thread(BASE, 6808).visible is None
 
 
 class TestSweep:
     def test_still_in_audit_does_not_login(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _invisible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _invisible)
         monkeypatch.setattr(MCBBSPoster, "login", lambda self: (_ for _ in ()).throw(
             AssertionError("还没过审就登录了")))
         path = _write_records(tmp_path, {"news_x": _record()})
@@ -250,7 +255,7 @@ class TestSweep:
         assert "审核" in record["last_error"]
 
     def test_highlights_once_approved(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         session = SweepSession()
         path = _write_records(tmp_path, {"news_x": _record()})
 
@@ -266,7 +271,7 @@ class TestSweep:
 
     def test_drops_threads_moved_to_excluded_forum(self, tmp_path, monkeypatch):
         """帖子被移到「块讯回收区」后仍然对外可见，但绝不该上高亮。"""
-        monkeypatch.setattr(poster, "probe_thread",
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread",
                             lambda base, tid, **kwargs: _probe(True, forum="块讯回收区"))
         session = SweepSession()
         path = _write_records(tmp_path, {"news_x": _record()})
@@ -281,7 +286,7 @@ class TestSweep:
         assert "块讯回收区" in record["last_error"]
 
     def test_threads_in_normal_forum_are_highlighted(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread",
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread",
                             lambda base, tid, **kwargs: _probe(True, forum="幻翼块讯"))
         session = SweepSession()
         path = _write_records(tmp_path, {"news_x": _record()})
@@ -292,7 +297,7 @@ class TestSweep:
         assert stats["dropped"] == 0
 
     def test_probe_error_keeps_attempt_count(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _unknown)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _unknown)
         path = _write_records(tmp_path, {"news_x": _record()})
 
         _make_poster(SweepSession()).process_pending_highlights(path)
@@ -303,7 +308,7 @@ class TestSweep:
         assert "网络" in record["last_error"]
 
     def test_failure_counts_attempt_and_keeps_pending(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         session = SweepSession(highlight_responses=[FakeResponse(FAIL_RESPONSE)])
         path = _write_records(tmp_path, {"news_x": _record()})
 
@@ -316,8 +321,8 @@ class TestSweep:
         assert "没有权限" in record["last_error"]
 
     def test_gives_up_after_max_attempts(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _visible)
-        limit = poster.DEFAULT_HIGHLIGHT["max_attempts"]
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
+        limit = mcbbs_config.DEFAULT_HIGHLIGHT["max_attempts"]
         session = SweepSession(highlight_responses=[FakeResponse(FAIL_RESPONSE)])
         path = _write_records(tmp_path, {"news_x": _record(attempts=limit - 1)})
 
@@ -328,10 +333,10 @@ class TestSweep:
         assert record["state"] == "gave_up"
 
     def test_gives_up_when_waiting_too_long(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _invisible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _invisible)
         old = time.strftime(
             "%Y-%m-%dT%H:%M:%S",
-            time.localtime(time.time() - (poster.DEFAULT_HIGHLIGHT["max_age_hours"] + 1) * 3600),
+            time.localtime(time.time() - (mcbbs_config.DEFAULT_HIGHLIGHT["max_age_hours"] + 1) * 3600),
         )
         path = _write_records(tmp_path, {"news_x": _record(posted_at=old)})
 
@@ -349,12 +354,12 @@ class TestSweep:
             return True
 
         monkeypatch.setattr(MCBBSPoster, "login", fake_login)
-        monkeypatch.setattr(poster, "probe_thread", _invisible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _invisible)
         waiting = _write_records(tmp_path, {"news_x": _record()})
         _make_poster(None).process_pending_highlights(waiting)
         assert logged_in == []
 
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         ready = _write_records(tmp_path, {"news_x": _record()})
         _make_poster(None).process_pending_highlights(ready)
         assert logged_in == [1]
@@ -367,10 +372,10 @@ class TestSweep:
         assert poster_obj.session is None
 
     def test_network_error_while_highlighting_counts_failure(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
 
         def boom(self, tid, color, bold=False, fid=None):
-            raise poster.requests.ConnectionError("boom")
+            raise requests.ConnectionError("boom")
 
         monkeypatch.setattr(MCBBSPoster, "highlight_thread", boom)
         path = _write_records(tmp_path, {"news_x": _record()})
@@ -388,7 +393,7 @@ class TestSweep:
             raise RuntimeError("验证码识别率过低")
 
         monkeypatch.setattr(MCBBSPoster, "login", deny_login)
-        monkeypatch.setattr(poster, "probe_thread",
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread",
                             lambda base, tid, **kwargs: _probe(tid == 7001))
         path = _write_records(tmp_path, {
             "waiting": _record(tid=7000),
@@ -405,7 +410,7 @@ class TestSweep:
 
 class TestTidResolution:
     def test_matches_title_from_my_threads(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         html = _list_html((6900, "Minecraft 26.4 快照 9 [AI翻译]"), (6899, "别的帖子"))
         session = SweepSession(list_html=html)
         path = _write_records(tmp_path, {
@@ -421,7 +426,7 @@ class TestTidResolution:
         assert session.posts[0][1]["data"]["moderate[]"] == "6900"
 
     def test_falls_back_to_newest_tid_when_title_changed(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         html = _list_html((6901, "标题被版主改过"), (6700, "旧帖子"))
         session = SweepSession(list_html=html)
         path = _write_records(tmp_path, {
@@ -453,7 +458,7 @@ class TestTidResolution:
 
     def test_unparseable_list_dumps_page_and_keeps_pending(self, tmp_path, monkeypatch):
         log_dir = tmp_path / "logs"
-        monkeypatch.setattr(poster, "_login_debug_dir", lambda: str(log_dir))
+        monkeypatch.setattr(mcbbs_forum, "_login_debug_dir", lambda: str(log_dir))
         session = SweepSession(list_html="<html>登录后查看</html>")
         path = _write_records(tmp_path, {"news_x": _record(tid=None, title="标题")})
 
@@ -467,7 +472,7 @@ class TestConvergeBold:
     """同一分类的同一条版本线只保留最新一篇加粗，依据是版块列表里的真实状态。"""
 
     def _rows(self, *rows):
-        return [poster.ForumThread(tid=tid, title=f"t{tid}", typeid=typeid,
+        return [mcbbs_models.ForumThread(tid=tid, title=f"t{tid}", typeid=typeid,
                                    color=color, bold=bold)
                 for tid, typeid, color, bold in rows]
 
@@ -477,7 +482,7 @@ class TestConvergeBold:
         return poster_obj
 
     def test_unbolds_other_bold_threads_on_same_version_line(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         path = _write_records(tmp_path, {
             "news_new": _record(tid=7000, news_type="java_snapshot",
                                 color="#3C9D40", bold=True, typeid=4),
@@ -505,15 +510,15 @@ class TestConvergeBold:
 
     def test_release_and_snapshot_bold_coexist(self, tmp_path, monkeypatch):
         """正式版和测试版是两条版本线：各自都能有加粗帖，别互相取消。"""
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         path = _write_records(tmp_path, {
             "news_snapshot": _record(tid=7000, news_type="java_snapshot",
                                      color="#3C9D40", bold=True, typeid=4),
         })
         poster_obj = self._poster_with_rows([
-            poster.ForumThread(tid=7000, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.ForumThread(tid=7000, title="Minecraft 26.4 快照 9 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=True),
-            poster.ForumThread(tid=6336, title="Minecraft Java版 26.3 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6336, title="Minecraft Java版 26.3 [AI翻译]",
                                typeid=4, color="#EE1B2E", bold=True),
         ])
 
@@ -524,15 +529,15 @@ class TestConvergeBold:
 
     def test_recordless_bold_thread_still_unbolded(self, tmp_path, monkeypatch):
         """站点上手工加粗、本地没有记录的历史帖同样要取消加粗。"""
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         path = _write_records(tmp_path, {
             "news_new": _record(tid=7000, news_type="java_snapshot",
                                 color="#3C9D40", bold=True, typeid=4),
         })
         poster_obj = self._poster_with_rows([
-            poster.ForumThread(tid=7000, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.ForumThread(tid=7000, title="Minecraft 26.4 快照 9 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=True),
-            poster.ForumThread(tid=6500, title="Minecraft 26.4 快照 3 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6500, title="Minecraft 26.4 快照 3 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=True),
         ])
 
@@ -543,7 +548,7 @@ class TestConvergeBold:
 
     def test_no_typeid_skips_scan(self, tmp_path, monkeypatch):
         """没有分类信息时没法判断「同一分类」，宁可不取消。"""
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         path = _write_records(tmp_path, {"news_new": _record(tid=7000, bold=True)})
         poster_obj = self._poster_with_rows(self._rows((6900, 4, "#3C9D40", True)))
 
@@ -554,7 +559,7 @@ class TestConvergeBold:
 
     def test_non_bold_category_skips_scan(self, tmp_path, monkeypatch):
         """块讯（typeid 16）不在 bold_types 覆盖的分类里，别去动别人的加粗。"""
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         path = _write_records(tmp_path, {
             "news_new": _record(tid=7000, news_type="normal", color="#EC1282",
                                 bold=True, typeid=16),
@@ -568,7 +573,7 @@ class TestConvergeBold:
 
     def test_current_not_bold_skips_scan(self, tmp_path, monkeypatch):
         """自己都没加粗，就没必要去收敛同分类的加粗。"""
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         path = _write_records(tmp_path, {"news_new": _record(tid=7000, bold=False, typeid=4)})
         poster_obj = self._poster_with_rows(self._rows((6900, 4, "#3C9D40", True)))
 
@@ -578,7 +583,7 @@ class TestConvergeBold:
         assert len(poster_obj.session.posts) == 1
 
     def test_forum_list_failure_is_not_fatal(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         path = _write_records(tmp_path, {
             "news_new": _record(tid=7000, news_type="java_release",
                                 color="#EE1B2E", bold=True, typeid=4),
@@ -586,7 +591,7 @@ class TestConvergeBold:
         poster_obj = _make_poster(SweepSession())
 
         def boom(pages=3):
-            raise poster.requests.ConnectionError("boom")
+            raise requests.ConnectionError("boom")
 
         poster_obj.fetch_forum_threads = boom
 
@@ -615,7 +620,7 @@ class TestBoldFamily:
         ("块讯：某个活动 [AI翻译]", "", ""),
     ])
     def test_classifies_release_and_preview(self, title, news_type, expected):
-        assert poster._bold_family(title, news_type) == expected
+        assert mcbbs_forum._bold_family(title, news_type) == expected
 
 
 class TestReconcileBold:
@@ -623,19 +628,19 @@ class TestReconcileBold:
 
     def _rows(self):
         return [
-            poster.ForumThread(tid=6816, title="TwitchCon 揭晓 2027 年首个游戏更新 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6816, title="TwitchCon 揭晓 2027 年首个游戏更新 [AI翻译]",
                                typeid=16, color="#EC1282", bold=False),
-            poster.ForumThread(tid=6812, title="Minecraft 预览版 26.70.26 更新日志 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6812, title="Minecraft 预览版 26.70.26 更新日志 [AI翻译]",
                                typeid=20, color="", bold=False),
-            poster.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
                                typeid=4, color="", bold=False),
-            poster.ForumThread(tid=6773, title="Minecraft 26.4 快照 8 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6773, title="Minecraft 26.4 快照 8 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=True),
-            poster.ForumThread(tid=6772, title="新的观看时长挑战 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6772, title="新的观看时长挑战 [AI翻译]",
                                typeid=16, color="#2B65B7", bold=True),
-            poster.ForumThread(tid=6737, title="Minecraft: 基岩版 26.62 热修复更新日志 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6737, title="Minecraft: 基岩版 26.62 热修复更新日志 [AI翻译]",
                                typeid=20, color="#EE1B2E", bold=True),
-            poster.ForumThread(tid=6336, title="Minecraft Java版 26.3 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6336, title="Minecraft Java版 26.3 [AI翻译]",
                                typeid=4, color="#EE1B2E", bold=True),
         ]
 
@@ -689,14 +694,14 @@ class TestReconcileBold:
         path = _write_records(tmp_path, {})
         rows = [
             # Java 版资讯（typeid 4）
-            poster.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=True),
-            poster.ForumThread(tid=6336, title="Minecraft Java版 26.3 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6336, title="Minecraft Java版 26.3 [AI翻译]",
                                typeid=4, color="#EE1B2E", bold=True),
             # 基岩版资讯（typeid 20）
-            poster.ForumThread(tid=6812, title="Minecraft 预览版 26.70.26 更新日志 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6812, title="Minecraft 预览版 26.70.26 更新日志 [AI翻译]",
                                typeid=20, color="#3C9D40", bold=True),
-            poster.ForumThread(tid=6737, title="Minecraft: 基岩版 26.62 热修复更新日志 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6737, title="Minecraft: 基岩版 26.62 热修复更新日志 [AI翻译]",
                                typeid=20, color="#EE1B2E", bold=True),
         ]
         poster_obj = self._poster(rows)
@@ -719,7 +724,7 @@ class TestReconcileBold:
     def test_dry_run_only_lists_actions(self, tmp_path, monkeypatch):
         logged = []
         monkeypatch.setattr(
-            poster, "log_info",
+            mcbbs_highlight, "log_info",
             lambda message, *args, **kwargs: logged.append(message % args if args else message),
         )
         path = _write_records(tmp_path, {})
@@ -739,7 +744,7 @@ class TestReconcileBold:
     def test_unknown_version_line_is_skipped(self, tmp_path):
         path = _write_records(tmp_path, {})
         poster_obj = self._poster([
-            poster.ForumThread(tid=6900, title="随便一个帖子", typeid=4, bold=True),
+            mcbbs_models.ForumThread(tid=6900, title="随便一个帖子", typeid=4, bold=True),
         ])
 
         stats = poster_obj.reconcile_bold(path)
@@ -772,7 +777,7 @@ class TestConvergeBoldCore:
         return poster_obj
 
     def _rows(self, *rows):
-        return [poster.ForumThread(tid=tid, title=title, typeid=typeid, color=color, bold=bold)
+        return [mcbbs_models.ForumThread(tid=tid, title=title, typeid=typeid, color=color, bold=bold)
                 for tid, title, typeid, color, bold in rows]
 
     def test_older_version_never_wins(self, tmp_path):
@@ -868,7 +873,7 @@ class TestSweepGuards:
         def no_probe(*_args, **_kwargs):
             raise AssertionError("关掉高亮就不该探测")
 
-        monkeypatch.setattr(poster, "probe_thread", no_probe)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", no_probe)
         path = _write_records(tmp_path, {"news_x": _record(tid=6816)})
         poster_obj = _make_poster(SweepSession())
         poster_obj.highlight["enabled"] = False
@@ -880,7 +885,7 @@ class TestSweepGuards:
 
     def test_invalid_colour_retires_without_submitting(self, tmp_path, monkeypatch):
         """色值不在色板里：登录提交也一定被拒，直接判放弃，别消耗重试次数。"""
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         path = _write_records(tmp_path, {
             "news_x": _record(tid=6816, color="#123456"),
         })
@@ -894,7 +899,7 @@ class TestSweepGuards:
 
     def test_only_processes_the_given_stem(self, tmp_path, monkeypatch):
         """单篇验证不能把别的 pending 一起提交。"""
-        monkeypatch.setattr(poster, "probe_thread", _visible)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         path = _write_records(tmp_path, {
             "news_a": _record(tid=7000, url=f"{BASE}/thread-7000-1-1.html"),
             "news_b": _record(tid=7001, url=f"{BASE}/thread-7001-1-1.html"),
@@ -923,18 +928,18 @@ class TestSweepGuards:
     def test_reads_colour_and_bold_from_inline_style(self):
         html = self._row(6773, "Minecraft 26.4 快照 8 [AI翻译]",
                          style="font-weight: bold;color: #3C9D40;")
-        row = poster._parse_forum_threads(html)[0]
+        row = mcbbs_forum._parse_forum_threads(html)[0]
         assert (row.tid, row.typeid, row.color, row.bold) == (6773, 4, "#3C9D40", True)
         assert row.type_name == "Java版资讯"
         assert row.title == "Minecraft 26.4 快照 8 [AI翻译]"
 
     def test_plain_thread_has_no_highlight(self):
-        row = poster._parse_forum_threads(self._row(6800, "普通帖子"))[0]
+        row = mcbbs_forum._parse_forum_threads(self._row(6800, "普通帖子"))[0]
         assert (row.color, row.bold) == ("", False)
 
     def test_coloured_but_not_bold(self):
         html = self._row(6801, "只有颜色", style="color: #EC1282;")
-        row = poster._parse_forum_threads(html)[0]
+        row = mcbbs_forum._parse_forum_threads(html)[0]
         assert row.color == "#EC1282"
         assert row.bold is False
 
@@ -942,7 +947,7 @@ class TestSweepGuards:
         html = self._row(6737, "Minecraft: 基岩版 26.62 热修复更新日志 [AI翻译]",
                          typeid=20, type_name="基岩版资讯",
                          style="font-weight: bold;color: #EE1B2E;")
-        row = poster._parse_forum_threads(html)[0]
+        row = mcbbs_forum._parse_forum_threads(html)[0]
         assert (row.typeid, row.color, row.bold) == (20, "#EE1B2E", True)
 
     def test_reads_rows_from_later_pages(self):
@@ -954,7 +959,7 @@ class TestSweepGuards:
             '<a href="thread-6720-1-2.html" style="color: #EC1282;" class="s xst">旧帖</a>'
             "</th></tr></tbody>"
         )
-        row = poster._parse_forum_threads(html)[0]
+        row = mcbbs_forum._parse_forum_threads(html)[0]
         assert (row.tid, row.typeid, row.color, row.bold) == (6720, 16, "#EC1282", False)
 
     def test_reads_posted_date_from_first_by_cell(self):
@@ -969,7 +974,7 @@ class TestSweepGuards:
             '<td class="by"><cite><a href="space-username-x.html">某人</a></cite>'
             '<em><span>2026-11-19</span></em></td></tr></tbody>'
         )
-        assert poster._parse_forum_threads(html)[0].posted == "2026-11-18"
+        assert mcbbs_forum._parse_forum_threads(html)[0].posted == "2026-11-18"
 
     def test_posted_date_without_padding(self):
         html = (
@@ -977,7 +982,7 @@ class TestSweepGuards:
             '<a href="thread-6720-1-2.html" class="s xst">旧帖</a></th>'
             '<td class="by"><em><span>2026-11-4</span></em></td></tr></tbody>'
         )
-        assert poster._parse_forum_threads(html)[0].posted == "2026-11-04"
+        assert mcbbs_forum._parse_forum_threads(html)[0].posted == "2026-11-04"
 
     def test_date_not_taken_from_reply_cell(self):
         """第一个 by 单元格没有日期时，不能跨到第二个（最后回复）单元格去拿。"""
@@ -987,10 +992,10 @@ class TestSweepGuards:
             '<td class="by"><cite><a href="space-uid-1.html">newspaper</a></cite></td>'
             '<td class="by"><em><span>2026-11-19</span></em></td></tr></tbody>'
         )
-        assert poster._parse_forum_threads(html)[0].posted == ""
+        assert mcbbs_forum._parse_forum_threads(html)[0].posted == ""
 
     def test_unknown_markup_returns_empty(self):
-        assert poster._parse_forum_threads("<html>no rows</html>") == []
+        assert mcbbs_forum._parse_forum_threads("<html>no rows</html>") == []
 
 
 class TestMainWiring:
@@ -1037,8 +1042,8 @@ class TestMainWiring:
                 self.posted.append(stem)
                 return "https://example.invalid/x"
 
-        monkeypatch.setattr(poster, "MCBBSPoster", RecordingPoster)
-        monkeypatch.setattr(poster, "load_poster_config",
+        monkeypatch.setattr(mcbbs, "MCBBSPoster", RecordingPoster)
+        monkeypatch.setattr(mcbbs, "load_poster_config",
                             lambda path=None: {"base_url": BASE, "forum_fid": 45})
         _write_records(tmp_path, {"news_x": _record()})
 
@@ -1071,8 +1076,8 @@ class TestMainWiring:
                 self.posted.append(stem)
                 return "https://example.invalid/x"
 
-        monkeypatch.setattr(poster, "MCBBSPoster", RecordingPoster)
-        monkeypatch.setattr(poster, "load_poster_config",
+        monkeypatch.setattr(mcbbs, "MCBBSPoster", RecordingPoster)
+        monkeypatch.setattr(mcbbs, "load_poster_config",
                             lambda path=None: {"base_url": BASE, "forum_fid": 45})
         _write_records(tmp_path, {"news_x": _record()})
 

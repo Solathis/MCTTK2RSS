@@ -2,9 +2,12 @@
 import json
 
 import pytest
+import requests
 
-import poster
-from poster import MCBBSPoster
+import mcbbs.config as mcbbs_config
+import mcbbs.forum as mcbbs_forum
+import mcbbs.login as mcbbs_login
+from mcbbs.poster import MCBBSPoster
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"
@@ -20,7 +23,7 @@ class FakeResponse:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise poster.requests.HTTPError(f"HTTP {self.status_code}")
+            raise requests.HTTPError(f"HTTP {self.status_code}")
 
 
 class RecordingSession:
@@ -93,39 +96,39 @@ def _post_news(poster_obj, tmp_path, stem, title, message="正文"):
 
 class TestColorPalette:
     def test_known_colors_map_to_discuz_index(self):
-        assert poster.highlight_color_index("#EE1B2E") == 1
-        assert poster.highlight_color_index("#3C9D40") == 4
-        assert poster.highlight_color_index("#EC1282") == 8
+        assert mcbbs_config.highlight_color_index("#EE1B2E") == 1
+        assert mcbbs_config.highlight_color_index("#3C9D40") == 4
+        assert mcbbs_config.highlight_color_index("#EC1282") == 8
 
     def test_case_and_padding_ignored(self):
-        assert poster.highlight_color_index("  #ee1b2e ") == 1
+        assert mcbbs_config.highlight_color_index("  #ee1b2e ") == 1
 
     def test_unknown_color_returns_none(self):
-        assert poster.highlight_color_index("#123456") is None
-        assert poster.highlight_color_index("") is None
+        assert mcbbs_config.highlight_color_index("#123456") is None
+        assert mcbbs_config.highlight_color_index("") is None
 
 
 class TestModerationResult:
     def test_success_marker(self):
-        assert poster._parse_moderation_result("<script>succeedhandle_mods('url',{},{});</script>") == (True, "")
+        assert mcbbs_forum._parse_moderation_result("<script>succeedhandle_mods('url',{},{});</script>") == (True, "")
 
     def test_error_message(self):
         html = (
             "<script>if(typeof errorhandle_mods=='function') "
             "{errorhandle_mods('抱歉，您没有权限执行此操作', {});}</script>"
         )
-        ok, reason = poster._parse_moderation_result(html)
+        ok, reason = mcbbs_forum._parse_moderation_result(html)
         assert ok is False
         assert "没有权限" in reason
 
     def test_unrecognized_response_reports_size(self):
-        ok, reason = poster._parse_moderation_result("<html>???</html>")
+        ok, reason = mcbbs_forum._parse_moderation_result("<html>???</html>")
         assert ok is False
         assert "未识别" in reason
 
     def test_plain_message_page_is_failure(self):
         html = '<div id="messagetext" class="alert_error"><p>抱歉，操作无效</p></div>'
-        ok, reason = poster._parse_moderation_result(html)
+        ok, reason = mcbbs_forum._parse_moderation_result(html)
         assert ok is False
         assert "操作无效" in reason
 
@@ -148,7 +151,7 @@ class TestHighlightThread:
         assert data["highlight_style[2]"] == "0"
         assert data["highlight_style[3]"] == "0"
         assert data["redirect"].endswith("/thread-6808-1-1.html")
-        assert kwargs["timeout"] == poster.LOGIN_TIMEOUT
+        assert kwargs["timeout"] == mcbbs_config.LOGIN_TIMEOUT
 
     def test_bold_sets_first_style_bit(self):
         session = RecordingSession(FakeResponse("<script>succeedhandle_mods('u',{},{});</script>"))
@@ -246,8 +249,13 @@ class TestHighlightRegistration:
         _post_news(_make_poster(session), tmp_path, "news_c", "某条时评",
                    message="[module_commentary_header]\n正文")
         assert not (tmp_path / ".mcbbs_threads.json").exists()
+        identity = json.loads((tmp_path / ".mcbbs_posts.json").read_text(encoding="utf-8"))
+        assert identity["news_c"]["title"] == "某条时评 [AI翻译]"
+        assert identity["news_c"]["base_url"] == BASE
+        assert identity["news_c"]["tid"] is None
+        assert identity["news_c"]["identity_confirmed"] is False
 
-    def test_disabled_highlight_writes_nothing(self, tmp_path):
+    def test_disabled_highlight_skips_thread_record_but_writes_identity(self, tmp_path):
         response = FakeResponse("<p>新主题需要审核，您的帖子通过审核后才能显示</p>")
         session = ScriptedSession([
             ("GET", "action=newthread", FakeResponse(NEWTHREAD_PAGE)),
@@ -256,6 +264,7 @@ class TestHighlightRegistration:
         _post_news(_make_poster(session, highlight={"enabled": False}), tmp_path,
                    "news_x", "Minecraft 26.4 快照 9")
         assert not (tmp_path / ".mcbbs_threads.json").exists()
+        assert (tmp_path / ".mcbbs_posts.json").is_file()
 
 
 class TestCredentials:
@@ -271,7 +280,7 @@ class TestCredentials:
         monkeypatch.setenv("MCBBS_USERNAME", "from_env")
         monkeypatch.setenv("MCBBS_PASSWORD", fake_value)
 
-        cfg = poster.load_poster_config(str(config_path))
+        cfg = mcbbs_config.load_poster_config(str(config_path))
 
         assert cfg["username"] == "from_env"
         assert cfg["password"] == fake_value
@@ -280,7 +289,7 @@ class TestCredentials:
         monkeypatch.delenv("MCBBS_USERNAME", raising=False)
         monkeypatch.delenv("MCBBS_PASSWORD", raising=False)
 
-        hint = poster._login_config_hint({"username": "newspaper", "password": ""})
+        hint = mcbbs_login._login_config_hint({"username": "newspaper", "password": ""})
 
         assert "缺 MCBBS_PASSWORD" in hint
         assert "MCBBS_USERNAME" not in hint.split("；")[0]
@@ -288,7 +297,7 @@ class TestCredentials:
 
     def test_hint_reports_loaded_env(self, monkeypatch):
         monkeypatch.setenv("MCBBS_PASSWORD", "test-value")
-        hint = poster._login_config_hint({"username": "", "password": ""})
+        hint = mcbbs_login._login_config_hint({"username": "", "password": ""})
         assert "未读到" not in hint
 
 
@@ -299,10 +308,10 @@ class TestHighlightConfig:
             json.dumps({"mcbbs": {"highlight": {"colors": {"normal": "#EE5023"}}}}),
             encoding="utf-8",
         )
-        cfg = poster.load_poster_config(str(config_path))
+        cfg = mcbbs_config.load_poster_config(str(config_path))
         assert cfg["highlight"]["colors"]["normal"] == "#EE5023"
         assert cfg["highlight"]["colors"]["java_release"] == "#EE1B2E"
-        assert cfg["highlight"]["max_attempts"] == poster.DEFAULT_HIGHLIGHT["max_attempts"]
+        assert cfg["highlight"]["max_attempts"] == mcbbs_config.DEFAULT_HIGHLIGHT["max_attempts"]
 
     def test_config_with_bom_keeps_mcbbs_settings(self, tmp_path):
         """带 BOM 的 config.json 不能让 mcbbs 段整段回落默认值（账号、版块、色板全丢）。"""
@@ -312,14 +321,14 @@ class TestHighlightConfig:
             encoding="utf-8-sig",
         )
 
-        cfg = poster.load_poster_config(str(config_path))
+        cfg = mcbbs_config.load_poster_config(str(config_path))
 
         assert cfg["forum_fid"] == 45
         assert cfg["highlight"]["enabled"] is False
 
 
     def test_bad_types_fall_back_to_defaults(self):
-        merged = poster._merge_highlight({
+        merged = mcbbs_config._merge_highlight({
             "enabled": "yes",
             "max_attempts": "3",
             "max_age_hours": True,
@@ -327,10 +336,10 @@ class TestHighlightConfig:
             "bold_types": "java_release",
         })
         assert merged["enabled"] is True
-        assert merged["max_attempts"] == poster.DEFAULT_HIGHLIGHT["max_attempts"]
-        assert merged["max_age_hours"] == poster.DEFAULT_HIGHLIGHT["max_age_hours"]
+        assert merged["max_attempts"] == mcbbs_config.DEFAULT_HIGHLIGHT["max_attempts"]
+        assert merged["max_age_hours"] == mcbbs_config.DEFAULT_HIGHLIGHT["max_age_hours"]
         assert merged["colors"]["normal"] == "#EC1282"
-        assert merged["bold_types"] == poster.DEFAULT_HIGHLIGHT["bold_types"]
+        assert merged["bold_types"] == mcbbs_config.DEFAULT_HIGHLIGHT["bold_types"]
 
     def test_non_dict_section_ignored(self):
-        assert poster._merge_highlight(["nope"])["colors"] == poster.DEFAULT_HIGHLIGHT["colors"]
+        assert mcbbs_config._merge_highlight(["nope"])["colors"] == mcbbs_config.DEFAULT_HIGHLIGHT["colors"]

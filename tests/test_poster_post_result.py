@@ -2,9 +2,10 @@
 import json
 
 import pytest
+import requests
 
-import poster
-from poster import MCBBSPoster
+from mcbbs.poster import MCBBSPoster
+from mcbbs.posting import build_thread_title
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"
@@ -20,7 +21,7 @@ class FakeResponse:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise poster.requests.HTTPError(f"HTTP {self.status_code}")
+            raise requests.HTTPError(f"HTTP {self.status_code}")
 
 
 class ScriptedSession:
@@ -154,18 +155,22 @@ class TestPostNewsFile:
             no_image=True, attach_json=False,
         )
         assert url == f"{BASE}/thread-7400-1-1.html"
+        identity = json.loads((tmp_path / ".mcbbs_posts.json").read_text(encoding="utf-8"))
+        assert identity["news_x"]["tid"] == 7400
+        assert identity["news_x"]["url"] == url
+        assert identity["news_x"]["identity_confirmed"] is True
 
 
 class TestBuildThreadTitle:
     def test_whitespace_translation_falls_back_to_source_title(self):
-        assert poster.build_thread_title({
+        assert build_thread_title({
             "translated_title": "   ", "title": "Source",
         }) == "Source [AI翻译]"
 
     def test_translation_wins_over_source_title(self):
-        assert poster.build_thread_title({
+        assert build_thread_title({
             "translated_title": "译文", "title": "Source",
         }) == "译文 [AI翻译]"
 
     def test_empty_titles_return_empty(self):
-        assert poster.build_thread_title({"translated_title": " ", "title": " "}) == ""
+        assert build_thread_title({"translated_title": " ", "title": " "}) == ""

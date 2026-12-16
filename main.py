@@ -253,7 +253,6 @@ def _filter_and_check_state(all_news: list, config: dict, state_file: str,
         save_dir = config["output"]["save_dir"]
         poster_state_file = os.path.join(save_dir, ".posted.json")
         if os.path.exists(save_dir):
-            from poster import load_posted, save_posted
             existing_posted = load_posted(poster_state_file)
             existing_stems = {
                 os.path.splitext(os.path.basename(p))[0]
@@ -604,7 +603,7 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
     Returns:
         {"success": int, "failed": int, "urls": [发帖地址...]}
     """
-    from poster import MCBBSPoster, load_posted, load_poster_config, save_posted
+    from mcbbs import MCBBSPoster, load_poster_config
 
     result = {"success": 0, "failed": 0, "urls": []}
     started = time.monotonic()
@@ -672,7 +671,7 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
 
 def run_post_only(config: dict, config_path: str | None = None) -> dict:
     """仅发布 output 目录中未发布的文件"""
-    from poster import MCBBSPoster, load_posted, load_poster_config, save_posted
+    from mcbbs import MCBBSPoster, load_poster_config
 
     result = {"success": 0, "failed": 0, "urls": []}
     started = time.monotonic()
@@ -982,9 +981,18 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
             result["urls"].append(outcome["url"])
         elif outcome.get("edit_url"):
             result["drafts"].append(outcome["edit_url"])
+        # 通知登记与已投稿是两次写盘；先把稿件身份和摘要快照落盘，登记失败时还能恢复
+        try:
+            from bili.identity import record_post_identity
+
+            record_post_identity(
+                save_dir, stem, outcome, summary_limit=notify.summary_limit(config),
+            )
+        except Exception as e:  # noqa: BLE001 - 身份快照写不了也不能把投稿记成失败
+            log_warning("[通知] 写入 B站 投稿身份失败（不影响投稿）: %s（%s）", stem, e)
         posted.add(stem)
         save_posted(state_file, posted)
-        notify.enqueue_bili_notification(config, stem, json_path, outcome)
+        _enqueue_bili_notification(config, stem, json_path, outcome)
         log_info("[专栏] ✓ 完成: %s（%s，用时 %s）", stem,
                  outcome.get("state_desc") or "已保存草稿", elapsed_since(item_started))
 
@@ -993,6 +1001,14 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
             time.sleep(interval)
 
     return result
+
+
+def _enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: dict) -> None:
+    """B站投稿成功后登记推送；通知登记失败不影响已成功的投稿结果。"""
+    try:
+        notify.enqueue_bili_notification(config, stem, json_path, outcome)
+    except Exception as e:  # noqa: BLE001 - 通知只是附加动作，不能把投稿记成失败
+        log_warning("[通知] 登记 B站 推送失败（不影响投稿）: %s（%s）", stem, e)
 
 
 def _check_bili_login(poster) -> bool:
@@ -1232,9 +1248,6 @@ def _run_notify_recheck(config: dict) -> None:
     """回查待审核的 MCBBS / B站文章；任一平台确认可见后写入 pushrelay 的 inbox。"""
     if not notify.is_enabled(config):
         return
-    save_dir = config["output"]["save_dir"]
-    if not notify.has_pending(save_dir):
-        return
     try:
         notify.recheck_pending(config)
     except Exception as e:  # noqa: BLE001 - 通知回查失败不该拖累主流程
@@ -1315,6 +1328,7 @@ def _log_runtime_selfcheck():
     hashes = []
     for pattern in (os.path.join(PROJECT_DIR, "*.py"),
                     os.path.join(PROJECT_DIR, "bili", "*.py"),
+                    os.path.join(PROJECT_DIR, "mcbbs", "*.py"),
                     os.path.join(PROJECT_DIR, "tools", "*.py")):
         for path in sorted(glob.glob(pattern)):
             rel = os.path.relpath(path, PROJECT_DIR)

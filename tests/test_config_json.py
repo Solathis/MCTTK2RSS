@@ -183,7 +183,7 @@ class TestConfigStructure:
         这一段的默认值写在 poster 里（main 侧不读 mcbbs 段），模板少一个键，
         新用户就会静默用上模块默认值，看不出差异。
         """
-        from poster import DEFAULT_HIGHLIGHT
+        from mcbbs.config import DEFAULT_HIGHLIGHT
 
         sample = json.loads(SAMPLE_PATH.read_text(encoding="utf-8"))
         highlight = sample["mcbbs"]["highlight"]
@@ -255,6 +255,8 @@ class TestConfigStructure:
             assert isinstance(notify_cfg["inbox_dir"], str) and notify_cfg["inbox_dir"]
         if "summary_max_chars" in notify_cfg:
             assert isinstance(notify_cfg["summary_max_chars"], int) and notify_cfg["summary_max_chars"] > 0
+        if "pending_max_age_hours" in notify_cfg:
+            assert isinstance(notify_cfg["pending_max_age_hours"], int) and notify_cfg["pending_max_age_hours"] > 0
 
     def test_feedback_site_structure(self, config):
         if "feedback_site" not in config:

@@ -704,7 +704,7 @@ class TestNotifyQueue:
         main.run_post_bili([item], self._config(save_dir))
 
         pending = json.loads((save_dir / ".notify_pending.json").read_text(encoding="utf-8"))
-        assert pending["news_a"]["cv_id"] == 5
+        assert pending["news_a"]["platforms"]["bili"]["cv_id"] == 5
         assert not (save_dir / "notify").exists()
 
     def test_unconfirmed_identity_outcome_not_queued(self, save_dir):
@@ -716,6 +716,42 @@ class TestNotifyQueue:
         main.run_post_bili([item], self._config(save_dir))
 
         assert not (save_dir / ".notify_pending.json").exists()
+
+    def test_published_outcome_writes_notify_identity_snapshot(self, save_dir):
+        item = _write_article(save_dir, "news_a")
+        FakeBiliPoster.default_outcomes = [{
+            **LIVE,
+            "submit_mode": "publish",
+            "title": "B站标题",
+            "cv_id": 5,
+            "identity_confirmed": True,
+            "summary_source": {"translated_summary": "B站摘要", "blocks": []},
+        }]
+
+        main.run_post_bili([item], self._config(save_dir))
+
+        identity = json.loads(
+            (save_dir / ".bili_posts.json").read_text(encoding="utf-8")
+        )["news_a"]
+        assert identity["cv_id"] == 5
+        assert identity["title"] == "B站标题"
+        assert identity["summary"] == "B站摘要"
+        assert identity["identity_confirmed"] is True
+
+    def test_notify_exception_does_not_fail_posting(self, save_dir, monkeypatch):
+        item = _write_article(save_dir, "news_a")
+        FakeBiliPoster.default_outcomes = [
+            {**LIVE, "submit_mode": "publish", "cv_id": 5, "identity_confirmed": True}
+        ]
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("通知异常")
+
+        monkeypatch.setattr(main.notify, "enqueue_bili_notification", boom)
+
+        result = main.run_post_bili([item], self._config(save_dir))
+
+        assert result["success"] == 1
 
 
 # ── 配置摘要 ─────────────────────────────────────────

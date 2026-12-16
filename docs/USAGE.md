@@ -296,6 +296,13 @@ mcbbs.co/thread-6969-1-1.html
 只有一个平台发布成功（或被过滤掉另一个平台）时，链接区只有那一行；两个平台都有链接时按
 「B站在前、MCBBS 在后」各占一行。抬头统一为 `【幻翼块讯 更新】`。
 
+注意：同一篇文章的链接只在**第一次**写入 inbox 时合并；如果第二个平台在文件已被 pushrelay 取走后
+才发布/过审，不会改写已发送的消息（避免重复群消息），需要人工补发。独立运行 `python poster.py`
+发帖成功也会登记通知；手动运行与定时任务可能重叠，队列的读改写由进程间锁串行化。回滚到不支持
+MCBBS 通知的旧版本前，先确认 `.notify_pending.json` 里没有仍待处理的 MCBBS-only 条目，必要时备份或
+清理，旧版本不会消费它们。MCBBS 响应为 `(需审核)` 且没有 tid 时，链接先靠 `.mcbbs_threads.json`
+补；帖子探测在单轮有总时限，探测超时的条目留到下轮。
+
 链接去掉协议头与 `www.`（实测 QQ 主动消息带 `http://` / `https://` 可能被拒）。MCTTK 只负责写
 `output/notify/inbox/`，目标群、凭据、发送节奏都由 pushrelay 侧配置：pushrelay 容器需要把
 `MCTTK/output/notify` 挂到 `/notify`，并在自己的 `jobs.json` 加一条 `"type": "inbox"` 任务。

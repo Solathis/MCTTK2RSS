@@ -136,6 +136,11 @@ class TestThreadRecords:
         path.write_text('{"news_a": ', encoding="utf-8")
         assert load_thread_records(str(path)) == {}
 
+    def test_non_utf8_file_does_not_raise(self, tmp_path):
+        path = tmp_path / ".mcbbs_threads.json"
+        path.write_bytes(b"\xff")
+        assert load_thread_records(str(path)) == {}
+
     def test_non_dict_payload_returns_empty(self, tmp_path):
         path = tmp_path / ".mcbbs_threads.json"
         path.write_text('["news_a"]', encoding="utf-8")

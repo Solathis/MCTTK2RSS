@@ -193,7 +193,7 @@ def load_cookies(bili_config: dict) -> dict:
                     loaded = json.load(f)
                 if isinstance(loaded, dict):
                     cookies.update({str(k): str(v) for k, v in loaded.items() if v})
-            except (OSError, json.JSONDecodeError) as e:
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
                 log_warning("[B站] cookie 文件读取失败: %s", e)
         else:
             log_debug("[B站] cookie 文件不存在: %s", path)

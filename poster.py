@@ -183,7 +183,9 @@ def _extract_tid(text: str) -> int | None:
 
 def build_thread_title(meta: dict) -> str:
     """MCBBS 帖子标题：翻译标题优先，统一追加 AI 翻译标注。"""
-    base = str(meta.get("translated_title") or meta.get("title") or "").strip()
+    translated = str(meta.get("translated_title") or "").strip()
+    original = str(meta.get("title") or "").strip()
+    base = translated or original
     return f"{base}{THREAD_TITLE_SUFFIX}" if base else ""
 
 
@@ -582,6 +584,8 @@ def load_poster_config(config_path: str = None) -> dict:
             for key in cfg:
                 if key in mcbbs and mcbbs[key]:
                     cfg[key] = mcbbs[key]
+            cfg["notify"] = full_config.get("notify") or {}
+            cfg["output"] = full_config.get("output") or {}
             # highlight 是带默认值的嵌套段，整体覆盖会把默认色板冲掉，单独合并
             cfg["highlight"] = _merge_highlight(mcbbs.get("highlight"))
             # 登录重试参数在顶层 retry 段（与 retry.translation / retry.download 并列）
@@ -2306,6 +2310,26 @@ def _login_config_hint(config: dict) -> str:
     )
 
 
+def _enqueue_notify_after_post(config: dict, stem: str, json_path: str, url: str,
+                               news_dir: str) -> None:
+    """独立 poster.py CLI 发帖成功后补登群推送；失败只告警，不影响已成功的发帖。"""
+    if not (config.get("notify") or {}).get("enabled"):
+        return
+    try:
+        from notify import enqueue_mcbbs_notification
+
+        enqueue_config = {
+            "notify": config.get("notify") or {},
+            "output": {**(config.get("output") or {}), "save_dir": news_dir},
+            "mcbbs": {"base_url": config.get("base_url") or ""},
+        }
+        enqueue_mcbbs_notification(
+            enqueue_config, stem, json_path, url, base_url=config.get("base_url") or "",
+        )
+    except Exception as e:  # noqa: BLE001 - 通知只是附加动作，不能把发帖记成失败
+        log_warning("[通知] 登记 MCBBS 推送失败（不影响发帖）: %s（%s）", stem, e)
+
+
 # ── CLI 入口 ─────────────────────────────────────────
 
 def _preview_records(records_path: str, state: str, limit: int | None = None) -> int:
@@ -2597,10 +2621,11 @@ def main():
     for stem, txt_path, json_path in pending:
         try:
             log_info(f"\n[*] 发布: {stem}")
-            poster.post_news_file(stem, txt_path, json_path, news_dir,
-                                 no_image=args.no_image, attach_json=not args.no_json)
+            url = poster.post_news_file(stem, txt_path, json_path, news_dir,
+                                        no_image=args.no_image, attach_json=not args.no_json)
             posted.add(stem)
             save_posted(state_file, posted)
+            _enqueue_notify_after_post(config, stem, json_path, url, news_dir)
             success += 1
             time.sleep(2)
         except Exception as e:

@@ -154,3 +154,18 @@ class TestPostNewsFile:
             no_image=True, attach_json=False,
         )
         assert url == f"{BASE}/thread-7400-1-1.html"
+
+
+class TestBuildThreadTitle:
+    def test_whitespace_translation_falls_back_to_source_title(self):
+        assert poster.build_thread_title({
+            "translated_title": "   ", "title": "Source",
+        }) == "Source [AI翻译]"
+
+    def test_translation_wins_over_source_title(self):
+        assert poster.build_thread_title({
+            "translated_title": "译文", "title": "Source",
+        }) == "译文 [AI翻译]"
+
+    def test_empty_titles_return_empty(self):
+        assert poster.build_thread_title({"translated_title": " ", "title": " "}) == ""

@@ -26,6 +26,15 @@ _OPUS_PATH_RE = re.compile(r"/opus/(\d+)(?=[/?#]|$)")
 _CV_PATH_RE = re.compile(r"/read/cv(\d+)(?=[/?#]|$)")
 _DYN_ID_RE = re.compile(r"[?&]dyn_id=(\d+)")
 _MCBBS_THREAD_RE = re.compile(r"/thread-(\d+)(?:[-/?#]|$)")
+# 队列是多个进程共享的文件（手动发布与定时任务可能重叠）：读-合并-写必须互斥。
+_LOCK_NAME = ".notify_pending.lock"
+_LOCK_WAIT_SECONDS = 10.0
+_LOCK_STALE_SECONDS = 300.0
+_LOCK_POLL_SECONDS = 0.05
+# 单轮回查给 MCBBS 匿名探测的总预算：防止大量待审条目的串行请求吃满调度周期。
+_MCBBS_PROBE_BUDGET_SECONDS = 60.0
+# _resolve_tids 的「列表新增兜底」是猜的 tid，不能当作群推送的可信链接。
+_INFERRED_TID_SOURCE = "列表新增兜底"
 
 
 def _cfg(config: dict | None) -> dict:
@@ -75,21 +84,24 @@ def _thread_tid(url: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _mcbbs_base_url(config: dict, url: str = "") -> str:
-    """MCBBS 站点根地址：配置优先，没有配置时从帖子链接反推。"""
-    configured = str(((config or {}).get("mcbbs") or {}).get("base_url") or "").strip().rstrip("/")
-    if configured:
-        return configured
+def _mcbbs_base_url(config: dict, url: str = "", stored: str = "") -> str:
+    """MCBBS 站点根地址：优先取实际帖子链接的站点，其次发帖时的有效地址，最后配置文件。"""
     parsed = urllib.parse.urlsplit(str(url or ""))
     if parsed.scheme and parsed.netloc:
         return f"{parsed.scheme}://{parsed.netloc}"
+    hint = str(stored or "").strip().rstrip("/")
+    if hint:
+        return hint
+    configured = str(((config or {}).get("mcbbs") or {}).get("base_url") or "").strip().rstrip("/")
+    if configured:
+        return configured
     return ""
 
 
-def _mcbbs_visible(config: dict, url: str) -> bool | None:
+def _mcbbs_visible(config: dict, url: str, stored: str = "") -> bool | None:
     """匿名探测 MCBBS 帖子是否已过审可见；拿不到 tid 或站点地址时返回 None。"""
     tid = _thread_tid(url)
-    base_url = _mcbbs_base_url(config, url)
+    base_url = _mcbbs_base_url(config, url, stored)
     if not tid or not base_url:
         return None
     return probe_thread(base_url, tid).visible
@@ -137,6 +149,31 @@ def save_pending(save_dir: str, pending: dict) -> None:
     save_json_atomic(pending_path(save_dir), pending, ".notify-")
 
 
+@contextlib.contextmanager
+def _queue_lock(save_dir: str):
+    """队列读改写用的进程间互斥锁；用目录创建做原子占位，超时释放陈旧锁。"""
+    os.makedirs(save_dir, exist_ok=True)
+    path = os.path.join(save_dir, _LOCK_NAME)
+    deadline = time.monotonic() + _LOCK_WAIT_SECONDS
+    while True:
+        try:
+            os.mkdir(path)
+            break
+        except FileExistsError:
+            with contextlib.suppress(OSError):
+                if time.time() - os.path.getmtime(path) > _LOCK_STALE_SECONDS:
+                    os.rmdir(path)
+                    continue
+            if time.monotonic() >= deadline:
+                raise OSError(f"通知队列锁等待超时: {path}") from None
+            time.sleep(_LOCK_POLL_SECONDS)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            os.rmdir(path)
+
+
 def has_pending(save_dir: str) -> bool:
     """是否有等待审核确认的通知。"""
     return bool(load_pending(save_dir))
@@ -151,47 +188,53 @@ def _summary_limit(config: dict | None) -> int:
 
 
 def enqueue_mcbbs_notification(config: dict, stem: str, json_path: str, url: str, *,
-                               now: int | None = None) -> bool:
+                               base_url: str = "", now: int | None = None) -> bool:
     """MCBBS 发帖成功后登记到待推送队列；与同 stem 的 B站条目合并。"""
     if not is_enabled(config):
         return False
     save_dir = _save_dir(config)
-    pending = load_pending(save_dir)
-    if pending is None:
-        log_warning("[通知] 待审核队列无法读取，拒绝覆盖，未登记推送: %s", stem)
-        return False
-    existing = pending.get(stem)
-    entry = dict(existing) if isinstance(existing, dict) else {}
-    if not entry.get("title"):
-        try:
-            with open(json_path, encoding="utf-8") as f:
-                meta = json.load(f)
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-            log_warning("[通知] 读取文章 JSON 失败，未登记推送: %s（%s）", json_path, exc)
-            return False
-        if not isinstance(meta, dict):
-            log_warning("[通知] 文章 JSON 不是对象，未登记推送: %s", json_path)
-            return False
-        title = build_thread_title(meta)
-        if not title:
-            log_warning("[通知] 文章缺少标题，未登记推送: %s", stem)
-            return False
-        entry["title"] = title
-        entry["summary"] = build_summary(meta, _summary_limit(config))
-
-    raw_url = str(url or "").strip()
-    entry["mcbbs_posted"] = True
-    if _thread_tid(raw_url):
-        entry["mcbbs_url"] = raw_url
-    else:
-        entry["mcbbs_url"] = ""
-        log_warning("[通知] MCBBS 发帖结果没有可用的帖子链接，先登记待补: %s", stem)
-    if "submitted_at" not in entry:
-        entry["submitted_at"] = int(time.time() if now is None else now)
-
-    pending[stem] = entry
     try:
-        save_pending(save_dir, pending)
+        with _queue_lock(save_dir):
+            pending = load_pending(save_dir)
+            if pending is None:
+                log_warning("[通知] 待审核队列无法读取，拒绝覆盖，未登记推送: %s", stem)
+                return False
+            existing = pending.get(stem)
+            entry = dict(existing) if isinstance(existing, dict) else {}
+            if not entry.get("title"):
+                try:
+                    with open(json_path, encoding="utf-8") as f:
+                        meta = json.load(f)
+                except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    log_warning("[通知] 读取文章 JSON 失败，未登记推送: %s（%s）", json_path, exc)
+                    return False
+                if not isinstance(meta, dict):
+                    log_warning("[通知] 文章 JSON 不是对象，未登记推送: %s", json_path)
+                    return False
+                title = build_thread_title(meta)
+                if not title:
+                    log_warning("[通知] 文章缺少标题，未登记推送: %s", stem)
+                    return False
+                entry["title"] = title
+                entry["summary"] = build_summary(meta, _summary_limit(config))
+
+            raw_url = str(url or "").strip()
+            entry["mcbbs_posted"] = True
+            if _thread_tid(raw_url):
+                entry["mcbbs_url"] = raw_url
+            else:
+                entry["mcbbs_url"] = ""
+                log_warning("[通知] MCBBS 发帖结果没有可用的帖子链接，先登记待补: %s", stem)
+            hint = str(base_url or "").strip().rstrip("/")
+            if not hint:
+                hint = _mcbbs_base_url(config, raw_url)
+            if hint:
+                entry["mcbbs_base_url"] = hint
+            if "submitted_at" not in entry:
+                entry["submitted_at"] = int(time.time() if now is None else now)
+
+            pending[stem] = entry
+            save_pending(save_dir, pending)
     except OSError as exc:
         log_warning("[通知] 登记 MCBBS 待审核推送失败: %s（%s）", stem, exc)
         return False
@@ -238,25 +281,26 @@ def enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: 
             return False
         summary = build_summary(meta, _summary_limit(config))
     save_dir = _save_dir(config)
-    pending = load_pending(save_dir)
-    if pending is None:
-        log_warning("[通知] 待审核队列无法读取，拒绝覆盖，未登记推送: %s", stem)
-        return False
-    entry = {
-        "title": title,
-        "summary": summary,
-        "cv_id": cv_id,
-        "url": url,
-        "submitted_at": int(time.time() if now is None else now),
-    }
-    existing = pending.get(stem)
-    if isinstance(existing, dict):
-        for key in ("mcbbs_url", "mcbbs_posted"):
-            if key in existing:
-                entry[key] = existing[key]
-    pending[stem] = entry
     try:
-        save_pending(save_dir, pending)
+        with _queue_lock(save_dir):
+            pending = load_pending(save_dir)
+            if pending is None:
+                log_warning("[通知] 待审核队列无法读取，拒绝覆盖，未登记推送: %s", stem)
+                return False
+            entry = {
+                "title": title,
+                "summary": summary,
+                "cv_id": cv_id,
+                "url": url,
+                "submitted_at": int(time.time() if now is None else now),
+            }
+            existing = pending.get(stem)
+            if isinstance(existing, dict):
+                for key in ("mcbbs_url", "mcbbs_posted", "mcbbs_base_url"):
+                    if key in existing:
+                        entry[key] = existing[key]
+            pending[stem] = entry
+            save_pending(save_dir, pending)
     except OSError as exc:
         log_warning("[通知] 登记待审核推送失败: %s（%s）", stem, exc)
         return False
@@ -372,6 +416,9 @@ def _resolve_mcbbs_url(save_dir: str, stem: str, entry: dict, config: dict) -> s
     record = load_thread_records(thread_records_path(save_dir)).get(stem)
     if not isinstance(record, dict):
         return ""
+    if record.get("tid_source") == _INFERRED_TID_SOURCE:
+        log_warning("[通知] 帖子记录里的链接来自列表兜底推断，不用于群通知: %s", stem)
+        return ""
     recorded = str(record.get("url") or "").strip()
     if _thread_tid(recorded):
         return recorded
@@ -380,7 +427,8 @@ def _resolve_mcbbs_url(save_dir: str, stem: str, entry: dict, config: dict) -> s
         tid_int = int(tid)
     except (TypeError, ValueError):
         return ""
-    base_url = _mcbbs_base_url(config, stored)
+    base_hint = str(entry.get("mcbbs_base_url") or "")
+    base_url = _mcbbs_base_url(config, recorded, base_hint)
     if not base_url or tid_int <= 0:
         return ""
     return f"{base_url}/thread-{tid_int}-1-1.html"
@@ -405,13 +453,20 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
     if need_bili:
         if poster is None:
             bili_cfg = config.get("bilibili") or {}
-            cookies = load_cookies(bili_cfg)
+            try:
+                cookies = load_cookies(bili_cfg)
+            except Exception as e:  # noqa: BLE001 - cookie 坏了只影响 B站回查
+                log_warning("[通知] B站 cookie 读取失败，跳过 B站 回查: %s", e)
+                cookies = {}
             if not cookies.get("SESSDATA") or not cookies.get("bili_jct"):
                 log_warning("[通知] 缺 B站 cookie，跳过 B站 回查（MCBBS 条目仍按匿名探测处理）")
             else:
-                from bili.poster import BilibiliPoster
+                try:
+                    from bili.poster import BilibiliPoster
 
-                poster = BilibiliPoster(bili_cfg, config.get("http") or {})
+                    poster = BilibiliPoster(bili_cfg, config.get("http") or {})
+                except Exception as e:  # noqa: BLE001 - 初始化失败同样只影响 B站回查
+                    log_warning("[通知] B站投稿器初始化失败，跳过 B站 回查: %s", e)
         if poster is not None:
             try:
                 articles = poster.list_articles()
@@ -428,6 +483,8 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
     inbox = inbox_dir(config)
     resolved: set[str] = set()
     updated: dict[str, dict] = {}
+    probe_deadline = time.monotonic() + _MCBBS_PROBE_BUDGET_SECONDS
+    probe_skipped = False
     for stem, entry in pending.items():
         if not isinstance(entry, dict):
             if not _still_current(save_dir, stem, entry):
@@ -469,10 +526,15 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
 
         mcbbs_status = "none"
         if mcbbs_present:
-            if not mcbbs_url:
+            if bili_status == "approved" or not mcbbs_url:
                 mcbbs_status = "unknown"
+            elif time.monotonic() >= probe_deadline:
+                mcbbs_status = "unknown"
+                probe_skipped = True
             else:
-                visible = _mcbbs_visible(config, mcbbs_url)
+                visible = _mcbbs_visible(
+                    config, mcbbs_url, str(entry.get("mcbbs_base_url") or ""),
+                )
                 if visible is True:
                     mcbbs_status = "approved"
                 elif visible is False:
@@ -525,29 +587,32 @@ def recheck_pending(config: dict, *, poster=None) -> dict:
         if changed and _still_current(save_dir, stem, original):
             updated[stem] = entry
 
+    if probe_skipped:
+        log_warning("[通知] MCBBS 可见性探测超过本轮预算，剩余条目留到下轮")
     if resolved or updated:
-        current = load_pending(save_dir)
-        if current is None:
-            log_warning("[通知] 写回待审核队列失败（读取失败）: %s", save_dir)
+        try:
+            with _queue_lock(save_dir):
+                current = load_pending(save_dir)
+                if current is None:
+                    log_warning("[通知] 写回待审核队列失败（读取失败）: %s", save_dir)
+                    result["pending"] = len(pending)
+                    return result
+                changed_count = 0
+                for stem in resolved:
+                    if current.get(stem) == pending.get(stem):
+                        current.pop(stem, None)
+                        changed_count += 1
+                for stem, new_entry in updated.items():
+                    if current.get(stem) == pending.get(stem):
+                        current[stem] = new_entry
+                        changed_count += 1
+                if changed_count:
+                    save_pending(save_dir, current)
+                result["pending"] = len(current)
+        except OSError as exc:
+            log_warning("[通知] 写回待审核队列失败: %s（%s）", save_dir, exc)
             result["pending"] = len(pending)
             return result
-        changed_count = 0
-        for stem in resolved:
-            if current.get(stem) == pending.get(stem):
-                current.pop(stem, None)
-                changed_count += 1
-        for stem, new_entry in updated.items():
-            if current.get(stem) == pending.get(stem):
-                current[stem] = new_entry
-                changed_count += 1
-        if changed_count:
-            try:
-                save_pending(save_dir, current)
-            except OSError as exc:
-                log_warning("[通知] 写回待审核队列失败: %s（%s）", save_dir, exc)
-                result["pending"] = len(pending)
-                return result
-        result["pending"] = len(current)
     else:
         result["pending"] = len(pending)
     log_info("[通知] 审核回查: 检查 %d 条，写入 inbox %d 条，仍在等待 %d 条，丢弃 %d 条",

@@ -322,6 +322,14 @@ class TestEnqueue:
         assert entry["submitted_at"] == 5000
         assert not (tmp_path / "notify").exists()
 
+    def test_queue_lock_is_released_after_enqueue(self, tmp_path):
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        notify.enqueue_mcbbs_notification(
+            config, "news_a", json_path, "https://www.mcbbs.co/thread-6969-1-1.html",
+        )
+        assert not (tmp_path / ".notify_pending.lock").exists()
+
     def test_mcbbs_without_thread_link_registers_for_later_resolution(self, tmp_path):
         config = _config(tmp_path)
         json_path = _write_article(tmp_path)
@@ -760,6 +768,75 @@ class TestRecheckMcbbs:
         assert calls == []
         assert not (tmp_path / "notify").exists()
 
+    def test_probe_uses_post_url_host_over_config(self, tmp_path, monkeypatch):
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        url = "https://alternate.example/thread-6969-1-1.html"
+        notify.enqueue_mcbbs_notification(config, "news_a", json_path, url, now=5000)
+        calls = []
+        self._probe(monkeypatch, True, calls)
+
+        result = notify.recheck_pending(config)
+
+        assert result["queued"] == 1
+        assert calls == [("https://alternate.example", 6969)]
+
+    def test_missing_thread_link_uses_effective_base_url(self, tmp_path, monkeypatch):
+        config = _config(tmp_path)
+        json_path = _write_article(tmp_path)
+        notify.enqueue_mcbbs_notification(
+            config, "news_a", json_path, "(需审核)",
+            base_url="https://alternate.example", now=5000,
+        )
+        (tmp_path / ".mcbbs_threads.json").write_text(
+            json.dumps({"news_a": {"tid": 6969, "url": ""}}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        calls = []
+        self._probe(monkeypatch, True, calls)
+
+        result = notify.recheck_pending(config)
+
+        assert result["queued"] == 1
+        assert calls == [("https://alternate.example", 6969)]
+
+    def test_inferred_tid_from_list_fallback_is_not_used(self, tmp_path, monkeypatch):
+        config = self._queue(tmp_path, post_url="(需审核)")
+        (tmp_path / ".mcbbs_threads.json").write_text(
+            json.dumps({
+                "news_a": {
+                    "tid": 6969,
+                    "url": self.URL,
+                    "tid_source": "列表新增兜底",
+                },
+            }, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        calls = []
+        self._probe(monkeypatch, True, calls)
+
+        result = notify.recheck_pending(config)
+
+        assert result["pending"] == 1
+        assert calls == []
+        assert not (tmp_path / "notify").exists()
+
+    def test_cookie_read_error_does_not_block_mcbbs(self, tmp_path, monkeypatch):
+        config = self._queue(tmp_path, bili=True)
+
+        def boom(_cfg):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
+
+        monkeypatch.setattr(notify, "load_cookies", boom)
+        self._probe(monkeypatch, True)
+
+        result = notify.recheck_pending(config)
+
+        assert result["queued"] == 1
+        text = (tmp_path / "notify" / "inbox" / "news_a.txt").read_text(encoding="utf-8")
+        assert "bilibili.com/opus/999" in text
+        assert "mcbbs.co/thread-6969-1-1.html" in text
+
 
 class TestMainRecheckHook:
     def test_recheck_skipped_without_pending(self, tmp_path, monkeypatch):
@@ -827,7 +904,7 @@ class TestMcbbsNotifyHook:
         monkeypatch.setattr(main.time, "sleep", lambda *_: None)
         monkeypatch.setattr(
             notify, "enqueue_mcbbs_notification",
-            lambda config, stem, json_path, thread_url:
+            lambda config, stem, json_path, thread_url, **_kwargs:
                 notifications.append((stem, json_path, thread_url)) or True,
         )
         txt_path = tmp_path / "news_a.txt"
@@ -885,7 +962,7 @@ class TestMcbbsNotifyHook:
         monkeypatch.setattr(main.time, "sleep", lambda *_: None)
         monkeypatch.setattr(
             notify, "enqueue_mcbbs_notification",
-            lambda config, stem, json_path, thread_url:
+            lambda config, stem, json_path, thread_url, **_kwargs:
                 notifications.append((stem, json_path, thread_url)) or True,
         )
         txt_path = tmp_path / "news_a.txt"
@@ -902,3 +979,47 @@ class TestMcbbsNotifyHook:
 
         assert result["success"] == 1
         assert notifications == [("news_a", str(json_path), url)]
+
+
+class TestStandalonePosterNotify:
+    def test_standalone_poster_enqueues_with_news_dir(self, tmp_path, monkeypatch):
+        import poster
+
+        calls = []
+        monkeypatch.setattr(
+            notify, "enqueue_mcbbs_notification",
+            lambda config, stem, json_path, url, **kwargs:
+                calls.append((config, stem, json_path, url, kwargs)) or True,
+        )
+        config = {
+            "base_url": "https://alternate.example",
+            "notify": {"enabled": True},
+            "output": {"save_dir": "orig", "inbox_dir": "notify/inbox"},
+        }
+        url = "https://alternate.example/thread-6969-1-1.html"
+
+        poster._enqueue_notify_after_post(
+            config, "news_a", str(tmp_path / "news_a.json"), url, str(tmp_path),
+        )
+
+        assert len(calls) == 1
+        enqueue_config, stem, json_path, got_url, kwargs = calls[0]
+        assert stem == "news_a"
+        assert json_path == str(tmp_path / "news_a.json")
+        assert got_url == url
+        assert enqueue_config["output"]["save_dir"] == str(tmp_path)
+        assert enqueue_config["output"]["inbox_dir"] == "notify/inbox"
+        assert kwargs == {"base_url": "https://alternate.example"}
+
+    def test_standalone_poster_skips_when_notify_disabled(self, tmp_path, monkeypatch):
+        import poster
+
+        def should_not_run(*_args, **_kwargs):
+            raise AssertionError("通知未启用时不该登记")
+
+        monkeypatch.setattr(notify, "enqueue_mcbbs_notification", should_not_run)
+        poster._enqueue_notify_after_post(
+            {"base_url": "https://www.mcbbs.co", "notify": {"enabled": False}},
+            "news_a", str(tmp_path / "news_a.json"),
+            "https://www.mcbbs.co/thread-6969-1-1.html", str(tmp_path),
+        )

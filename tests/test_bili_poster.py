@@ -140,6 +140,11 @@ class TestCookies:
         broken.write_text("{not json", encoding="utf-8")
         assert load_cookies({"cookie_file": str(broken)}) == {}
 
+    def test_non_utf8_file_does_not_raise(self, tmp_path):
+        broken = tmp_path / "cookies.json"
+        broken.write_bytes(b"\xff")
+        assert load_cookies({"cookie_file": str(broken)}) == {}
+
     def test_load_config_uses_defaults_when_missing(self, tmp_path):
         bili_cfg, http_cfg = load_bili_config(str(tmp_path / "config.json"))
         assert bili_cfg["submit"] == "draft"

@@ -653,7 +653,9 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
             save_posted(poster_state_file, posted)
             result["success"] += 1
             result["urls"].append(url)
-            _enqueue_mcbbs_notification(config, stem, json_path, url)
+            _enqueue_mcbbs_notification(
+                config, stem, json_path, url, base_url=str(mcbbs_config.get("base_url") or ""),
+            )
             log_info("[发布] ✓ 发帖成功: %s（用时 %s）", url, elapsed_since(post_started))
             time.sleep(3)  # 发帖间隔，避免被封
         except Exception as e:
@@ -726,7 +728,9 @@ def run_post_only(config: dict, config_path: str | None = None) -> dict:
             save_posted(poster_state_file, posted)
             result["success"] += 1
             result["urls"].append(url)
-            _enqueue_mcbbs_notification(config, stem, json_path, url)
+            _enqueue_mcbbs_notification(
+                config, stem, json_path, url, base_url=str(mcbbs_config.get("base_url") or ""),
+            )
             log_info("[发布] ✓ 发帖成功: %s（用时 %s）", url, elapsed_since(post_started))
             time.sleep(3)
         except Exception as e:
@@ -741,10 +745,11 @@ def run_post_only(config: dict, config_path: str | None = None) -> dict:
     return result
 
 
-def _enqueue_mcbbs_notification(config: dict, stem: str, json_path: str, url: str) -> None:
+def _enqueue_mcbbs_notification(config: dict, stem: str, json_path: str, url: str, *,
+                                base_url: str = "") -> None:
     """MCBBS 发帖成功后登记推送；通知登记失败不影响已成功的发帖结果。"""
     try:
-        notify.enqueue_mcbbs_notification(config, stem, json_path, url)
+        notify.enqueue_mcbbs_notification(config, stem, json_path, url, base_url=base_url)
     except Exception as e:  # noqa: BLE001 - 通知只是附加动作，不能把发帖记成失败
         log_warning("[通知] 登记 MCBBS 推送失败（不影响发帖）: %s（%s）", stem, e)
 

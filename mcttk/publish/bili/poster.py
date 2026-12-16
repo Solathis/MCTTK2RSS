@@ -907,6 +907,7 @@ class BilibiliPoster:
         """存草稿（+ 按配置提交）。返回结构化结果，不抛业务错误，方便批量流程记账。"""
         result = {
             "ok": False,
+            "unknown": False,
             "title": title,
             "draft_aid": None,
             "cv_id": None,
@@ -952,6 +953,7 @@ class BilibiliPoster:
             result["error"] = str(e)
             log_warning("[B站] 提交投稿失败，草稿已保留: %s（%s）；"
                         "重投前先到创作中心核对，避免重复投稿", result["edit_url"], e)
+            result["unknown"] = True
             return result
 
         state = submitted["state"]
@@ -1007,6 +1009,7 @@ class BilibiliPoster:
         """投稿结果的统一外壳：两个模型共用同一套键，main.py 的记账逻辑不用分支。"""
         return {
             "ok": False,
+            "unknown": False,
             "title": title,
             "draft_aid": None,
             "cv_id": None,
@@ -1239,6 +1242,7 @@ class BilibiliPoster:
             result["error"] = str(e)
             log_warning("[B站] 发布失败，草稿可能已被发布消耗: %s（%s）；"
                         "重投前先到创作中心核对，避免重复投稿", result["edit_url"], e)
+            result["unknown"] = True
             return result
 
         result["ok"] = True

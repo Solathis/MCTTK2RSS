@@ -99,7 +99,9 @@ DEFAULT_CONFIG = {
         "login":       { "max_attempts": 3, "wait_seconds": 10 },
         # 登录失败/发帖失败会让文章「已生成但没发布」；开启后下一次运行把它补发出去
         "backfill_unposted": True,
-        "max_article_attempts": 3
+        "max_article_attempts": 3,
+        # B站运行期投稿失败的总尝试次数（含首次）；超过后不再自动补投
+        "bili_publish_max_attempts": 3,
     },
     "concurrency": {
         "translation_workers": 3,

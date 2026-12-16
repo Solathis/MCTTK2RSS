@@ -109,6 +109,9 @@ class TestConfigStructure:
         assert retry["login"]["wait_seconds"] >= 0
         assert "backfill_unposted" in retry, "模板必须保留 retry.backfill_unposted（未发布文章补发）"
         assert isinstance(retry["backfill_unposted"], bool)
+        assert "bili_publish_max_attempts" in retry
+        assert isinstance(retry["bili_publish_max_attempts"], int)
+        assert retry["bili_publish_max_attempts"] >= 1
 
     def test_concurrency_structure(self, config):
         c = config["concurrency"]

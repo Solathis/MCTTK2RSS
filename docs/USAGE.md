@@ -248,12 +248,18 @@ cookie 过期（投稿报 `-101` / `-111`）时重跑一次即可。然后在 `c
 所以 Docker Compose 里留空 `BILI_SESSDATA=` 不会把文件里的值覆盖掉。两处都没有 cookie 时
 专栏整段跳过（日志一条 WARNING，不计入失败），其余流程照常跑。
 
-**首次启用会先做基线**：`output/.posted_bili.json` 不存在（或内容为空）时，第一次运行把
-`output` 里已有的 `news_*.json` 全部记为「已投稿」，**一篇都不投**，之后只投新翻译的文章。
-升级到带专栏的版本时不用手动清理历史。要补投历史：删掉（或清空成 `[]`）
-`output/.posted_bili.json`，再用 `--post-only --publish bilibili --bili-backfill` 跑
+**首次启用会先做基线**：`output/.posted_bili.json` 不存在时，第一次运行把
+`output` 里已有的 `news_*.json` 全部记为「已投稿」并写出该文件（即使内容是 `[]`），
+**一篇都不投**，之后只投新翻译的文章。升级到带专栏的版本时不用手动清理历史。
+要补投历史：删掉 `output/.posted_bili.json`，再用 `--post-only --publish bilibili --bili-backfill` 跑
 （`--bili-backfill` 就是「这次明确要补投，别做基线」的开关，同样受 `max_per_run` 限制，
 一次投不完就多跑几次）。
+
+**运行期失败才会自动补投**：运行期实际投稿失败的文章记在 `output/.bili_failures.json`，
+下一轮全流程最多再尝试 `retry.bili_publish_max_attempts`（默认 3，含首次）次；超过后保留
+`gave_up` 记录、不再自动补投，可用 `--post-only` 人工重试。投稿结果不明（接口报错但稿件
+可能已生成且回查未确认）记为 `unknown`，**不会**自动重投，需先到创作中心核对。
+历史未投稿文章不会因为全流程自动补投进入队列，仍只通过 `--post-only` 补投。
 
 **投放范围**（`publish_types` / `exclude_sources`）在投稿前按文章元数据过滤：
 
@@ -266,7 +272,7 @@ cookie 过期（投稿报 `-101` / `-111`）时重跑一次即可。然后在 `c
 - 两项**留空或删掉即不过滤**（老配置行为不变）；被跳过的文章会在日志里逐条写明原因。
 
 `bilibili.max_per_run`（默认 3）对全流程和 `--post-only` 都生效：单次运行最多投这么多篇，
-剩下的下次运行再投（全流程只投当批新文章，补投用 `--post-only`）。
+剩下的不会自动进入全流程队列，补投用 `--post-only`；运行期失败记录按上面的重试规则处理。
 
 **审核通过后的群推送（pushrelay）**：`notify.enabled` 打开后，MCBBS 发帖成功与 B站专栏投稿成功
 （`submit: "publish"`，草稿不算）都不会立刻推送，而是先按文章 stem 登记到
@@ -877,7 +883,7 @@ checkout 一份，而 `output/`（产物 + 四份状态文件）都**不入库**
 | 只留状态文件（产物丢了） | 某一轮生成了文章但没发出去（登录失败、站点拒绝），下一轮已经没有那篇产物可补发，而它的 URL 早记进 `.state.json` —— **这篇永远发不出去** |
 | 只留产物（状态丢了） | 每一轮都被当成「首次运行」：把当前抓到的新闻记为已处理、把现有产物记为已发布，然后结束；日志是绿的，一篇都不会发 |
 | 缺 `.posted.json`（`.state.json` 还在） | 等于「一篇都没发过」，默认开启的 `retry.backfill_unposted` 会把目录里留着的文章重新发一遍 |
-| 缺 `.posted_bili.json` | 启用专栏后 `--post-only` 会先把现有文章整批记为「已投稿」做基线，一篇都不投 |
+| 缺 `.posted_bili.json` | 启用专栏后首次运行会先把现有文章整批记为「已投稿」做基线，一篇都不投 |
 | 缺 `.mcbbs_threads.json` | 发帖后还没补上高亮的帖子找不回来（已发出去的帖子本身不受影响） |
 
 可选做法：
@@ -1051,7 +1057,8 @@ git diff --cached --quiet || {
     "download": { "max_retries": 3 },
     "login": { "max_attempts": 3, "wait_seconds": 10 },
     "backfill_unposted": true,
-    "max_article_attempts": 3
+    "max_article_attempts": 3,
+    "bili_publish_max_attempts": 3
   },
   "concurrency": {
     "translation_workers": 3,
@@ -1123,6 +1130,9 @@ git diff --cached --quiet || {
   `.posted.json`。`retry.backfill_unposted`（默认 `true`）让**下一次运行**把这些「已生成但
   未发布」的文章一起发掉，每篇在日志里单独打一条 `[发布] 补发: <文件名>`；没有待补发文章时
   不会多跑一轮登录。想只让全流程发新文章就设为 `false`，改完用 `--post-only` 手动补
+- **B站失败补投**：运行期投稿失败才写 `output/.bili_failures.json`，自动补投最多
+  `retry.bili_publish_max_attempts` 次（含首次，默认 3）；`unknown` 结果不自动重投。
+  历史未投稿文章不会被基线或全流程自动纳入，仍由 `--post-only` 负责
 - **翻译丢译文**：批量翻译开启了结构化输出（`openai_compat.json_schema`），
   解析同时兼容 `{"translations": [...]}` / 裸数组、`translated_text` / `text` 两种字段名。
   若某批返回完全无法解析，日志会输出 `[翻译] 警告: ...` 而不是静默丢弃
@@ -1156,6 +1166,7 @@ git diff --cached --quiet || {
   要真补投就用 `--post-only --bili-backfill`。删除 `output/.mcbbs_threads.json` 只是丢掉
   高亮的追踪记录（已发出去的帖子不受影响），但发帖后还没补上高亮的帖子就找不回来了
 - **状态文件不入库**：`.state.json` / `.posted.json` / `.posted_bili.json` /
+  `.bili_failures.json` /
   `.mcbbs_threads.json` / `.mcbbs_posts.json` / `.bili_posts.json` /
   `.notify_pending.json` / `.notify_ledger.json` 与 `output/notify/` 共享目录都写在输出目录里、被 `.gitignore` 显式忽略 —— 它们属于具体部署的
   `output` 卷，不是源码。换机器、重建卷、重装容器之前把整个 `output/` 备份出来：只丢

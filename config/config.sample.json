@@ -63,7 +63,8 @@
       "wait_seconds": 10
     },
     "backfill_unposted": true,
-    "max_article_attempts": 3
+    "max_article_attempts": 3,
+    "bili_publish_max_attempts": 3
   },
   "concurrency": {
     "translation_workers": 1,

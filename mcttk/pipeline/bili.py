@@ -8,7 +8,13 @@ import time
 import mcttk.notify as notify
 from mcttk.core.config import _load_modules_config
 from mcttk.core.log_setup import elapsed_since, log_debug, log_error, log_info, log_warning
-from mcttk.core.utils import classify_article_type, find_image, load_posted, save_posted
+from mcttk.core.utils import (
+    classify_article_type,
+    find_image,
+    load_posted,
+    save_json_atomic,
+    save_posted,
+)
 from mcttk.news.converter import convert_bili_html_file, convert_bili_opus_file
 from mcttk.publish.bili import MAX_BODY_CHARS
 from mcttk.publish.bili.html import html_char_count
@@ -25,6 +31,8 @@ def _bili_state_file(save_dir: str) -> str:
 # 不跳的话它会被当成一篇「标题叫 xxx.opus」的文章排进队列：先白转换一轮，再以
 # 「找不到标题」失败，还会往已投稿记录里塞一条假记录。
 _BILI_OPUS_SUFFIX = ".opus.json"
+
+_BILI_FAILURES_NAME = ".bili_failures.json"
 
 # 投稿必需的两块 cookie：SESSDATA=登录态，bili_jct=csrf。都缺就别开跑。
 _BILI_REQUIRED_COOKIES = ("SESSDATA", "bili_jct")
@@ -47,24 +55,125 @@ def _seed_bili_posted(save_dir: str, state_file: str, processed: list) -> set:
 
     没有这一步，开关一开就会把积压的历史整批投出去（尤其是 --post-only：它没有
     「本次新处理」的概念，pending 就是全部历史）。做基线时排除本次新处理的篇目，
-    否则自己刚生成的内容会被自己跳过。已投稿记录非空就不再重做；要重做基线（比如
-    升级后想重新清空历史）把 state 文件删掉、或清空成 `[]` 再跑一次即可。
+    否则自己刚生成的内容会被自己跳过。
+
+    基线是否已建立只看文件是否存在（即使内容是 `[]`）：这样首轮失败/被 max_per_run
+    截断的文章不会在下一轮被误当成历史种子，仍可由 --post-only 补投。要重做基线
+    必须显式删除 state 文件。
     """
-    posted = load_posted(state_file)
-    if posted:
-        return posted
+    if os.path.exists(state_file):
+        return load_posted(state_file)
 
     current = {stem for stem, *_ in processed}
-    existing = {item[0] for item in _bili_news_items(save_dir)} - current
-    if not existing:
-        return posted
-
-    posted |= existing
+    # 运行期失败记录不算历史：哪怕基线文件恰好缺失，也不能把失败文章种子成已投稿。
+    runtime_failures = set(_load_bili_failures(save_dir))
+    existing = {item[0] for item in _bili_news_items(save_dir)} - current - runtime_failures
+    posted = set(existing)
     save_posted(state_file, posted)
     log_info("[专栏] 首次启用：把 output 里已有的 %d 篇文章标记为已投稿（不补发历史）；"
              "要补投历史请先删掉 %s，再用 --post-only --bili-backfill 跑一次",
              len(existing), os.path.basename(state_file))
     return posted
+
+
+# ── 运行期投稿失败记录 ───────────────────────────────
+
+def _bili_failures_path(save_dir: str) -> str:
+    return os.path.join(save_dir, _BILI_FAILURES_NAME)
+
+
+def _load_bili_failures(save_dir: str) -> dict:
+    """读取运行期失败记录；坏文件只告警并按空记录处理。"""
+    path = _bili_failures_path(save_dir)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+        log_warning("[专栏] 投稿失败记录读取失败，按空记录处理: %s（%s）", path, e)
+        return {}
+    if not isinstance(data, dict):
+        log_warning("[专栏] 投稿失败记录不是对象，按空记录处理: %s", path)
+        return {}
+    return {str(stem): record for stem, record in data.items() if isinstance(record, dict)}
+
+
+def _save_bili_failures(save_dir: str, failures: dict) -> None:
+    ordered = {stem: failures[stem] for stem in sorted(failures)}
+    save_json_atomic(_bili_failures_path(save_dir), ordered, ".bili-failures-")
+
+
+def _bili_publish_max_attempts(config: dict) -> int:
+    """自动补投的最大总尝试次数（含首次）；非法值回退默认 3。"""
+    value = ((config.get("retry") or {}).get("bili_publish_max_attempts", 3))
+    try:
+        attempts = int(value)
+    except (TypeError, ValueError):
+        log_warning("[专栏] retry.bili_publish_max_attempts 不是整数（%r），按 3 次处理", value)
+        return 3
+    if attempts < 1:
+        log_warning("[专栏] retry.bili_publish_max_attempts 必须是正数（%r），按 3 次处理", value)
+        return 3
+    return attempts
+
+
+def _record_bili_failure(save_dir: str, stem: str, config: dict, *, error: str,
+                         unknown: bool = False) -> None:
+    """记录运行期失败；unknown 不进入自动补投队列。"""
+    failures = _load_bili_failures(save_dir)
+    previous = failures.get(stem) or {}
+    attempts = previous.get("attempts")
+    attempts = attempts if isinstance(attempts, int) and not isinstance(attempts, bool) else 0
+    attempts += 1
+    if unknown:
+        state = "unknown"
+    elif attempts >= _bili_publish_max_attempts(config):
+        state = "gave_up"
+    else:
+        state = "retry"
+    failures[stem] = {
+        "attempts": attempts,
+        "state": state,
+        "last_error": str(error or "")[:500],
+        "updated_at": int(time.time()),
+    }
+    try:
+        _save_bili_failures(save_dir, failures)
+    except OSError as e:
+        log_warning("[专栏] 写入投稿失败记录失败: %s（%s）", stem, e)
+
+
+def _clear_bili_failure(save_dir: str, stem: str) -> None:
+    failures = _load_bili_failures(save_dir)
+    if stem not in failures:
+        return
+    failures.pop(stem, None)
+    try:
+        _save_bili_failures(save_dir, failures)
+    except OSError as e:
+        log_warning("[专栏] 清理投稿失败记录失败: %s（%s）", stem, e)
+
+
+def _bili_failure_items(save_dir: str, state: str) -> list:
+    """从运行期失败记录里取指定状态、且文章产物仍在队列里的篇目。"""
+    failures = _load_bili_failures(save_dir)
+    by_stem = {item[0]: item for item in _bili_news_items(save_dir)}
+    items = []
+    for stem, record in sorted(failures.items()):
+        if record.get("state") != state:
+            continue
+        item = by_stem.get(stem)
+        if item is not None:
+            items.append(item)
+    return items
+
+
+def _bili_unknown_stems(save_dir: str) -> set:
+    return {
+        stem for stem, record in _load_bili_failures(save_dir).items()
+        if record.get("state") == "unknown"
+    }
 
 
 def _bili_renderer(config: dict) -> str:
@@ -218,6 +327,7 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
         )
         if not content_path:
             result["failed"] += 1
+            _record_bili_failure(save_dir, stem, config, error="生成专栏正文失败")
             continue
 
         try:
@@ -228,14 +338,20 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
             result["failed"] += 1
             log_error("[专栏] ✗ 投稿异常: %s | %s（用时 %s）",
                       stem, e, elapsed_since(item_started), exc_info=True)
+            _record_bili_failure(save_dir, stem, config, error=str(e))
             continue
 
         if not outcome.get("ok"):
             result["failed"] += 1
             log_error("[专栏] ✗ 投稿失败: %s | %s", stem, outcome.get("error") or "未知错误")
+            _record_bili_failure(
+                save_dir, stem, config, error=outcome.get("error") or "未知错误",
+                unknown=bool(outcome.get("unknown")),
+            )
             continue
 
         result["success"] += 1
+        _clear_bili_failure(save_dir, stem)
         if outcome.get("pending_review"):
             result["pending_review"] += 1
         if outcome.get("url"):
@@ -398,11 +514,16 @@ def run_post_bili(processed: list, config: dict) -> dict:
     # 否则「升级后第一次运行」什么都没发生，下次真抓到新文章时才有基线
     posted = _seed_bili_posted(save_dir, _bili_state_file(save_dir), processed)
 
-    if not processed:
+    retry_items = _bili_failure_items(save_dir, "retry")
+    candidates = list(processed)
+    seen = {stem for stem, *_ in candidates}
+    candidates.extend(item for item in retry_items if item[0] not in seen)
+
+    if not candidates:
         log_info("[专栏] 没有需要投稿的文章")
         return result
 
-    pending = [item for item in processed if item[0] not in posted]
+    pending = [item for item in candidates if item[0] not in posted]
     if not pending:
         log_info("[专栏] %d 篇都已投稿过，无需处理", len(processed))
         return result
@@ -421,6 +542,8 @@ def run_post_bili(processed: list, config: dict) -> dict:
     poster = BilibiliPoster(bili_cfg, config.get("http") or {})
     if not _check_bili_login(poster):
         result["failed"] = len(queue)
+        for stem, _txt, _json in queue:
+            _record_bili_failure(save_dir, stem, config, error="B站登录校验失败")
         return result
 
     result = _publish_bili_queue(poster, queue, config, posted)
@@ -468,7 +591,12 @@ def run_post_only_bili(config: dict, backfill: bool = False) -> dict:
         log_info("[专栏] --bili-backfill：跳过首次基线，按已投稿记录补投剩余文章")
     else:
         posted = _seed_bili_posted(save_dir, _bili_state_file(save_dir), [])
-    pending = [item for item in items if item[0] not in posted]
+    unknown_stems = _bili_unknown_stems(save_dir)
+    pending = [item for item in items
+               if item[0] not in posted and item[0] not in unknown_stems]
+    if unknown_stems:
+        log_warning("[专栏] %d 篇投稿结果未知，等待人工核对，不自动重投: %s",
+                    len(unknown_stems), "、".join(sorted(unknown_stems)))
     if not pending:
         log_info("[专栏] 所有 %d 篇文章都投稿过，无需处理", len(items))
         return result
@@ -487,6 +615,8 @@ def run_post_only_bili(config: dict, backfill: bool = False) -> dict:
     poster = BilibiliPoster(bili_cfg, config.get("http") or {})
     if not _check_bili_login(poster):
         result["failed"] = len(queue)
+        for stem, _txt, _json in queue:
+            _record_bili_failure(save_dir, stem, config, error="B站登录校验失败")
         return result
 
     result = _publish_bili_queue(poster, queue, config, posted)

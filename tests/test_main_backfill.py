@@ -12,7 +12,7 @@ from mcttk.publish.mcbbs.identity import (
     post_identity_path,
     record_unknown_post_identity,
 )
-from mcttk.publish.mcbbs.models import MyThread
+from mcttk.publish.mcbbs.models import MyThread, PostResult
 
 
 class FakePoster:
@@ -43,6 +43,22 @@ class FakePoster:
 class FailingLoginPoster(FakePoster):
     def login(self):
         raise RuntimeError("无法提取验证码 hash")
+
+
+class IdentityRecordingPoster(FakePoster):
+    """模拟真实发帖器：发帖成功后先写身份记录，再由编排层写 .posted.json。"""
+
+    def post_news_file(self, stem, txt_path, json_path, save_dir,
+                       no_image=False, attach_json=True):
+        result = PostResult(f"https://example.invalid/{stem}", 1234, False)
+        main.record_post_identity(
+            save_dir, stem, title="Minecraft 26.4 快照 9",
+            base_url="https://www.mcbbs.co", result=result,
+            tid_source=result.tid_source,
+        )
+        return super().post_news_file(
+            stem, txt_path, json_path, save_dir, no_image=no_image, attach_json=attach_json,
+        )
 
 
 def _seed(save_dir, stem):
@@ -229,6 +245,57 @@ class TestUnknownPostRecovery:
         main.run_post([], config)
 
         assert FakePoster.instances == []
+        assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == ["news_x"]
+
+
+class TestPostedStateCreation:
+    def test_external_post_requires_posted_file(self, env, monkeypatch):
+        """首次创建 .posted.json 失败时不能发帖，否则下一轮无法靠存在性补记。"""
+        tmp_path, config = env
+        new_txt, new_json = _seed(tmp_path, "news_x")
+
+        def fail(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(main, "save_posted", fail)
+
+        result = main.run_post([("news_x", new_txt, new_json)], config)
+
+        assert result["success"] == 0
+        assert result["failed"] == 1
+        assert FakePoster.instances[-1].posted == []
+        assert not (tmp_path / ".posted.json").exists()
+
+    def test_posted_write_failure_after_post_is_recovered_on_next_run(
+        self, env, monkeypatch,
+    ):
+        tmp_path, config = env
+        monkeypatch.setattr(mcbbs, "MCBBSPoster", IdentityRecordingPoster)
+        new_txt, new_json = _seed(tmp_path, "news_x")
+        real_save = main.save_posted
+        calls = []
+
+        def flaky_save(path, posted):
+            calls.append(set(posted))
+            if len(calls) == 1:
+                return real_save(path, posted)
+            raise OSError("disk full")
+
+        monkeypatch.setattr(main, "save_posted", flaky_save)
+
+        first = main.run_post([("news_x", new_txt, new_json)], config)
+
+        assert first["success"] == 0
+        assert first["failed"] == 1
+        assert FakePoster.instances[-1].posted == ["news_x"]
+        assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == []
+
+        # 第二轮恢复正常写盘：从身份记录补记，不再调用发帖器
+        monkeypatch.setattr(main, "save_posted", real_save)
+        second = main.run_post([], config)
+
+        assert second["success"] == 0
+        assert len(FakePoster.instances) == 1
         assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == ["news_x"]
 
 

@@ -1148,7 +1148,9 @@ git diff --cached --quiet || {
 - **失败补发**：登录失败会让整轮 MCBBS 发布跳过，文章留在 `output/` 里但没进
   `.posted.json`。`retry.backfill_unposted`（默认 `true`）让**下一次运行**把这些「已生成但
   未发布」的文章一起发掉，每篇在日志里单独打一条 `[发布] 补发: <文件名>`；没有待补发文章时
-  不会多跑一轮登录。想只让全流程发新文章就设为 `false`，改完用 `--post-only` 手动补
+  不会多跑一轮登录。想只让全流程发新文章就设为 `false`，改完用 `--post-only` 手动补。
+  `.posted.json` 不存在时会在首次发帖前先建立，创建失败就本轮不发布，避免「帖子已发但
+  下一轮当成一篇都没发过」再次重发
 - **B站失败补投**：运行期投稿失败才写 `output/.bili_failures.json`，自动补投最多
   `retry.bili_publish_max_attempts` 次（含首次，默认 3）；`unknown` 结果不自动重投。
   历史未投稿文章不会被基线或全流程自动纳入，仍由 `--post-only` 负责

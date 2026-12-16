@@ -126,6 +126,23 @@ def _recover_unrecorded_posts(save_dir: str, state_file: str, posted: set) -> in
     return len(recovered)
 
 
+def _ensure_posted_file(state_file: str, posted: set) -> bool:
+    """首次发帖前先建立 .posted.json；创建失败就不能进入发帖循环。
+
+    身份记录只有在 .posted.json 存在时才能按 mtime 补记；如果首次创建发生在发帖
+    之后且失败，下一轮会把缺失的文件当成「一篇都没发过」，把同一篇再发一次。
+    """
+    if os.path.isfile(state_file):
+        return True
+    try:
+        save_posted(state_file, posted)
+    except OSError as e:
+        log_error("[发布] 无法创建已发布记录 %s，本轮不发布: %s", state_file, e)
+        return False
+    log_info("[发布] 已建立已发布记录文件: %s", state_file)
+    return True
+
+
 def _pending_highlights(save_dir: str) -> dict:
     """待补高亮的记录：发帖登记过、但还没设上色的帖子（含还在审核的）。"""
     records = load_thread_records(thread_records_path(save_dir))
@@ -220,6 +237,9 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
     if not queue:
         log_info("[发布] 本轮没有新帖，只处理了待回查/待补高亮")
         return result
+    if not _ensure_posted_file(poster_state_file, posted):
+        result["failed"] = len(queue)
+        return result
 
     for index, (stem, txt_path, json_path) in enumerate(queue, 1):
         post_started = time.monotonic()
@@ -304,6 +324,9 @@ def run_post_only(config: dict, config_path: str | None = None, no_image: bool =
         _resolve_mcbbs_unknowns(poster, save_dir, config, posted, poster_state_file)
     if not pending:
         log_info("[发布] 本轮没有待发布的文件，只处理了待回查/待补高亮")
+        return result
+    if not _ensure_posted_file(poster_state_file, posted):
+        result["failed"] = len(pending)
         return result
 
     for index, (stem, txt_path, json_path) in enumerate(pending, 1):

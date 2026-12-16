@@ -595,12 +595,17 @@ def run_post_bili(processed: list, config: dict) -> dict:
     candidates = list(processed)
     seen = {stem for stem, *_ in candidates}
     candidates.extend(item for item in retry_items if item[0] not in seen)
+    unknown_stems = _bili_unknown_stems(save_dir)
+    if unknown_stems:
+        log_warning("[专栏] %d 篇投稿结果未知，等待人工核对，不自动重投: %s",
+                    len(unknown_stems), "、".join(sorted(unknown_stems)))
 
     if not candidates:
         log_info("[专栏] 没有需要投稿的文章")
         return result
 
-    pending = [item for item in candidates if item[0] not in posted]
+    pending = [item for item in candidates
+               if item[0] not in posted and item[0] not in unknown_stems]
     if not pending:
         log_info("[专栏] %d 篇都已投稿过，无需处理", len(processed))
         return result

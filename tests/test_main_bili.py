@@ -275,6 +275,20 @@ class TestRunPostBili:
         assert _failures(save_dir)["news_a"]["state"] == "unknown"
         assert len(FakeBiliPoster.instances) == 1
 
+    def test_full_flow_skips_processed_article_with_unknown_state(self, save_dir):
+        """采集状态被重置后同一 stem 再进入 processed，也不能绕过 unknown 禁重投。"""
+        item = _write_article(save_dir, "news_a")
+        (save_dir / ".posted_bili.json").write_text("[]", encoding="utf-8")
+        (save_dir / ".bili_failures.json").write_text(json.dumps({
+            "news_a": {"attempts": 1, "state": "unknown", "last_error": "结果不明"},
+        }), encoding="utf-8")
+
+        result = main.run_post_bili([item], _make_config(save_dir))
+
+        assert result["success"] == 0
+        assert all(inst.posted_stems == [] for inst in FakeBiliPoster.instances)
+        assert _state(save_dir) == set()
+
     def test_attempt_marker_is_persisted_before_submit(self, save_dir, monkeypatch):
         item = _write_article(save_dir, "news_a")
         seen = []

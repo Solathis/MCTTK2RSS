@@ -204,6 +204,18 @@ class TestHttpConfig:
         assert session.verify == "C:/certs/corp-ca.pem"
         assert session.headers["User-Agent"] == "MCTTK test agent"
 
+    def test_scrape_verify_ssl_false_does_not_disable_forum_verification(self):
+        session = mcbbs_login._make_session({"verify_ssl": False})
+
+        assert session.verify is True
+
+    def test_ca_bundle_still_overrides_disabled_scrape_verification(self):
+        session = mcbbs_login._make_session({
+            "verify_ssl": False, "ca_bundle": "C:/certs/corp-ca.pem",
+        })
+
+        assert session.verify == "C:/certs/corp-ca.pem"
+
     def test_load_poster_config_passes_http_section(self, tmp_path):
         path = tmp_path / "config.json"
         path.write_text(json.dumps({

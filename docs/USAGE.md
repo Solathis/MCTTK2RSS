@@ -1179,8 +1179,9 @@ git diff --cached --quiet || {
   `curl: (60) unable to get local issuer certificate`。正确做法是用 `http.ca_bundle`
   指向中间人软件的 CA 证书（`.pem`），校验照旧保留——这份 CA 对翻译请求、新闻抓取、
   头图下载、论坛发帖、专栏投稿全都生效；`http.verify_ssl: false` 只是最后手段，
-  它同时关掉 `requests` 与 `curl_cffi` 两边的校验 —— 而翻译请求带着 bearer API key，
-  关掉校验等于把密钥和文章正文交给中间人。日志会给出这两种处理建议
+  它会关掉翻译、抓取、Feedback、B站等客户端的证书校验，但**不会**关掉 MCBBS 论坛
+  登录与发帖的校验（凭证客户端始终验证证书，TLS 解密环境请用 `ca_bundle`）——而翻译
+  请求带着 bearer API key，关掉校验等于把密钥和文章正文交给中间人。日志会给出这两种处理建议
 - **配置模板里的占位符**：`openai_compat.host` 默认是 `api.example.com`、`model` 是
   `gpt-4o`，`main.py` 见到 `example` 会当成「翻译 API 未配置」直接退出（`--post-only`
   除外）。复制模板后必须把 host / model 换成自己的服务商

@@ -10,7 +10,7 @@ from urllib.parse import quote, unquote
 import requests
 
 from mcttk.core.log_setup import current_log_path, log_debug, log_info, log_warning
-from mcttk.core.utils import PROJECT_ROOT, http_verify
+from mcttk.core.utils import PROJECT_ROOT
 from mcttk.publish.mcbbs.config import DEFAULT_LOGIN_RETRY, LOGIN_TIMEOUT, UA
 
 # 验证码 idhash 在页面上的写法：标准模板是 updateseccode('hash', 'modid')，
@@ -398,7 +398,16 @@ def _make_session(http_config: dict | None = None) -> requests.Session:
         or "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     })
-    s.verify = http_verify(http_config)
+    # 论坛登录与发帖提交账号密码：不能因为抓取端关掉 verify_ssl 就静默关闭证书校验。
+    # 自定义信任根仍可通过 ca_bundle 指定（校验照旧保留）。
+    ca_bundle = str(http_config.get("ca_bundle") or "")
+    if ca_bundle:
+        s.verify = ca_bundle
+    else:
+        if http_config.get("verify_ssl") is False:
+            log_warning("    ⚠ http.verify_ssl=false 不作用于 MCBBS 登录/发帖，仍校验证书；"
+                        "TLS 解密环境请配置 http.ca_bundle")
+        s.verify = True
     proxies = {key: value for key, value in (http_config.get("proxies") or {}).items() if value}
     if proxies:
         s.proxies.update(proxies)

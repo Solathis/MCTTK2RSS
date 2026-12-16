@@ -5,13 +5,20 @@ import os
 import re
 import time
 
+import requests
+
 from mcttk.core.log_setup import log_info, log_warning
 from mcttk.core.utils import find_image
 from mcttk.publish.mcbbs.config import LOGIN_TIMEOUT, _merge_highlight, load_poster_config
+from mcttk.publish.mcbbs.forum import find_thread_tid_by_title
 from mcttk.publish.mcbbs.highlight import HighlightMixin
-from mcttk.publish.mcbbs.identity import record_post_identity
+from mcttk.publish.mcbbs.identity import (
+    TID_SOURCE_LOOKUP,
+    record_post_identity,
+    record_unknown_post_identity,
+)
 from mcttk.publish.mcbbs.login import LoginMixin, extract_formhash
-from mcttk.publish.mcbbs.models import PostResult
+from mcttk.publish.mcbbs.models import PostResult, PostResultUnknown
 from mcttk.publish.mcbbs.posting import (
     _CATEGORY_GROUP,
     _extract_tid,
@@ -50,7 +57,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         referer = f"{self.base_url}/forum.php?mod=post&action=newthread&fid={self.forum_fid}"
         aid = ""
         for attempt in range(1, 4):
-            r = self.session.get(referer)
+            r = self.session.get(referer, timeout=LOGIN_TIMEOUT)
             r.raise_for_status()
             hash_m = re.search(r'"hash"\s*:\s*"([a-f0-9]+)"', r.text)
             uid_m = re.search(r'"uid"\s*:\s*"(\d+)"', r.text)
@@ -144,7 +151,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         newthread_url = (
             f"{self.base_url}/forum.php?mod=post&action=newthread&fid={self.forum_fid}"
         )
-        r = self.session.get(newthread_url)
+        r = self.session.get(newthread_url, timeout=LOGIN_TIMEOUT)
         r.raise_for_status()
 
         if "绑定手机号" in r.text:
@@ -176,12 +183,35 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
 
         self.session.headers.update({"Referer": newthread_url})
         try:
-            r = self.session.post(post_url, data=data, allow_redirects=False)
+            r = self.session.post(
+                post_url, data=data, allow_redirects=False, timeout=LOGIN_TIMEOUT,
+            )
+        except requests.RequestException as e:
+            # 读超时/连接重置时帖子可能已经创建，先按标题回查，查不到也不能自动重发。
+            resolved = self._lookup_post_after_unknown(title)
+            if resolved:
+                return resolved
+            raise PostResultUnknown(f"发帖结果不明: {e}") from e
         finally:
             self.session.headers.pop("Referer", None)
         r.raise_for_status()
 
-        return self._parse_post_response(r)
+        try:
+            return self._parse_post_response(r)
+        except PostResultUnknown as e:
+            resolved = self._lookup_post_after_unknown(title)
+            if resolved:
+                return resolved
+            raise PostResultUnknown(f"发帖结果不明: {getattr(r, 'url', '')}") from e
+
+    def _lookup_post_after_unknown(self, title: str) -> PostResult | None:
+        """结果不明时用「我的帖子」精确标题找唯一帖子，拒绝列表兜底猜测。"""
+        tid = find_thread_tid_by_title(self, title)
+        if not tid:
+            return None
+        url = f"{self.base_url}/thread-{tid}-1-1.html"
+        log_info("    ✓ 发帖结果不明，已在「我的帖子」中按标题确认: %s", url)
+        return PostResult(url, tid, False, TID_SOURCE_LOOKUP)
 
     def _parse_post_response(self, response) -> PostResult:
         """解析发帖响应：帖子 URL、帖子 ID，以及是否进了审核。"""
@@ -206,7 +236,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         if err:
             raise RuntimeError(f"发帖失败: {re.sub(r'<[^>]+>', '', err.group(1)).strip()[:200]}")
 
-        raise RuntimeError(f"发帖结果不明: {getattr(response, 'url', '')}")
+        raise PostResultUnknown(f"发帖结果不明: {getattr(response, 'url', '')}")
 
     def _ensure_formhash(self) -> str:
         """取一个可用的 formhash：登录后首页会下发，换会话或久未动手时得重取。"""
@@ -272,11 +302,19 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         else:
             log_warning(f"    ⚠ 警告: 未找到分类 {module_type} 的 sortid 配置")
 
-        result = self.post_thread(title, message,
-                                  attachment_ids=attachment_ids, sortid=sortid)
+        try:
+            result = self.post_thread(title, message,
+                                      attachment_ids=attachment_ids, sortid=sortid)
+        except PostResultUnknown as e:
+            # 必须先把「可能已发出」落盘，下一轮才会先回查而不是直接重发。
+            record_unknown_post_identity(
+                news_dir, stem, title=title, base_url=self.base_url, error=str(e),
+            )
+            raise
         # 通知所需的帖子身份与高亮开关无关，必须在补高亮登记之前独立落盘
         record_post_identity(
             news_dir, stem, title=title, base_url=self.base_url, result=result,
+            tid_source=result.tid_source,
         )
         self._register_highlight(stem, news_dir, result, module_type, title)
         return result.url

@@ -15,6 +15,12 @@ class PostResult:
     url: str
     tid: int | None = None
     needs_audit: bool = False
+    # 帖子 ID 的来源：发帖响应最可靠；「我的帖子」精确标题回查只用于结果不明后的补认领。
+    tid_source: str = "发帖响应"
+
+
+class PostResultUnknown(RuntimeError):
+    """发帖请求可能已经成功、但响应无法确认结果；不能按普通失败直接重发。"""
 
 
 @dataclass(frozen=True)

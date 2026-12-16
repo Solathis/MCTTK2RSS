@@ -7,6 +7,14 @@ import time
 import mcttk.notify as notify
 from mcttk.core.log_setup import elapsed_since, log_error, log_info, log_warning
 from mcttk.core.utils import load_posted, load_thread_records, save_posted, thread_records_path
+from mcttk.publish.mcbbs.forum import find_thread_tid_by_title
+from mcttk.publish.mcbbs.identity import (
+    TID_SOURCE_LOOKUP,
+    load_unknown_post_identities,
+    post_identity_path,
+    record_post_identity,
+)
+from mcttk.publish.mcbbs.models import PostResult
 
 
 def _backfill_enabled(config: dict) -> bool:
@@ -33,11 +41,52 @@ def _collect_unposted(save_dir: str, posted: set, exclude: set | None = None) ->
 
 def _has_unposted_mcbbs(config: dict) -> bool:
     """没有新文章时是否还有该补发的 MCBBS 文章；main 据此决定要不要跑发布。"""
-    if not (config.get("mcbbs") or {}).get("enabled", False) or not _backfill_enabled(config):
+    if not (config.get("mcbbs") or {}).get("enabled", False):
         return False
     save_dir = config["output"]["save_dir"]
+    if _pending_mcbbs_unknowns(save_dir):
+        return True
+    if not _backfill_enabled(config):
+        return False
     posted = load_posted(os.path.join(save_dir, ".posted.json"))
-    return bool(_collect_unposted(save_dir, posted))
+    return bool(_collect_unposted(save_dir, posted, set(_pending_mcbbs_unknowns(save_dir))))
+
+
+def _pending_mcbbs_unknowns(save_dir: str) -> dict:
+    """发帖结果不明、等待「我的帖子」精确回查的 stem。"""
+    return load_unknown_post_identities(post_identity_path(save_dir))
+
+
+def _resolve_mcbbs_unknowns(poster, save_dir: str, config: dict, posted: set,
+                            poster_state_file: str) -> int:
+    """用「我的帖子」精确标题回查结果不明的发帖，确认前绝不让补发队列重发。"""
+    resolved = 0
+    for stem, record in sorted(_pending_mcbbs_unknowns(save_dir).items()):
+        title = str(record.get("title") or "").strip()
+        if not title:
+            log_warning("[发布] 未知发帖结果缺少标题，无法回查: %s", stem)
+            continue
+        base_url = str(
+            record.get("base_url") or getattr(poster, "base_url", "") or ""
+        ).strip().rstrip("/")
+        tid = find_thread_tid_by_title(poster, title)
+        if not tid:
+            log_warning("[发布] 发帖结果仍未确认，保留待核对（不自动重发）: %s | %s", stem, title)
+            continue
+        url = f"{base_url}/thread-{tid}-1-1.html" if base_url else f"/thread-{tid}-1-1.html"
+        result = PostResult(url, tid, False, TID_SOURCE_LOOKUP)
+        record_post_identity(
+            save_dir, stem, title=title, base_url=base_url, result=result,
+            tid_source=TID_SOURCE_LOOKUP,
+        )
+        posted.add(stem)
+        save_posted(poster_state_file, posted)
+        _enqueue_mcbbs_notification(
+            config, stem, os.path.join(save_dir, stem + ".json"), url, base_url=base_url,
+        )
+        resolved += 1
+        log_info("[发布] ✓ 发帖结果已回查确认: %s → %s", stem, url)
+    return resolved
 
 
 def _pending_highlights(save_dir: str) -> dict:
@@ -62,10 +111,12 @@ def _sweep_highlights(poster, save_dir: str) -> dict:
         return {}
 
 
-def _build_publish_queue(processed: list, save_dir: str, posted: set, config: dict) -> list:
+def _build_publish_queue(processed: list, save_dir: str, posted: set, config: dict,
+                         exclude: set | None = None) -> list:
     """本轮要发布的文章 = 本轮新处理的 + 历史未发布的（受 retry.backfill_unposted 控制）。"""
     queue = list(processed)
-    unposted = _collect_unposted(save_dir, posted, {stem for stem, _, _ in queue})
+    skip = {stem for stem, _, _ in queue} | (exclude or set())
+    unposted = _collect_unposted(save_dir, posted, skip)
     if not unposted:
         return queue
     if not _backfill_enabled(config):
@@ -99,17 +150,18 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
     save_dir = config["output"]["save_dir"]
     poster_state_file = os.path.join(save_dir, ".posted.json")
     posted = load_posted(poster_state_file)
+    unknown_stems = set(_pending_mcbbs_unknowns(save_dir))
 
-    queue = _build_publish_queue(processed, save_dir, posted, config)
+    queue = _build_publish_queue(processed, save_dir, posted, config, exclude=unknown_stems)
     pending_highlights = _pending_highlights(save_dir)
-    if not queue and not pending_highlights:
+    if not queue and not pending_highlights and not unknown_stems:
         log_info("[发布] 没有需要发布的文章")
         return result
 
     poster = MCBBSPoster(mcbbs_config)
     # 补高亮放在发帖之前：它只在确认过审后才登录，登录失败也不该拖累本轮发帖
     _sweep_highlights(poster, save_dir)
-    if not queue:
+    if not queue and not unknown_stems:
         log_info("[发布] 本轮没有新帖，只处理了待补高亮")
         return result
 
@@ -124,6 +176,12 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
         result["failed"] = len(queue)
         return result
     log_info("[发布] 登录成功，用时 %s", elapsed_since(login_started))
+
+    if unknown_stems:
+        _resolve_mcbbs_unknowns(poster, save_dir, config, posted, poster_state_file)
+    if not queue:
+        log_info("[发布] 本轮没有新帖，只处理了待回查/待补高亮")
+        return result
 
     for index, (stem, txt_path, json_path) in enumerate(queue, 1):
         post_started = time.monotonic()
@@ -166,11 +224,12 @@ def run_post_only(config: dict, config_path: str | None = None) -> dict:
 
     save_dir = config["output"]["save_dir"]
 
-    all_news = _collect_unposted(save_dir, set())
+    unknown_stems = set(_pending_mcbbs_unknowns(save_dir))
+    all_news = _collect_unposted(save_dir, set(), unknown_stems)
     pending_highlights = _pending_highlights(save_dir)
 
     # 没有新帖但有待补高亮时也要往下走：高亮补做只需要登录，不发帖
-    if not all_news and not pending_highlights:
+    if not all_news and not pending_highlights and not unknown_stems:
         log_warning("[发布] output 目录没有可发布的新闻文件（需要 .txt + 同名 .json）: %s", save_dir)
         return result
 
@@ -179,13 +238,13 @@ def run_post_only(config: dict, config_path: str | None = None) -> dict:
     posted = load_posted(poster_state_file)
     pending = [(s, t, j) for s, t, j in all_news if s not in posted]
 
-    if not pending and not pending_highlights:
+    if not pending and not pending_highlights and not unknown_stems:
         log_info("[发布] 所有 %d 个文件已发布过，无需处理", len(all_news))
         return result
 
     poster = MCBBSPoster(mcbbs_config)
     _sweep_highlights(poster, save_dir)
-    if not pending:
+    if not pending and not unknown_stems:
         log_info("[发布] 本轮没有待发布的文件，只处理了待补高亮")
         return result
 
@@ -200,6 +259,12 @@ def run_post_only(config: dict, config_path: str | None = None) -> dict:
         result["failed"] = len(pending)
         return result
     log_info("[发布] 登录成功，用时 %s", elapsed_since(login_started))
+
+    if unknown_stems:
+        _resolve_mcbbs_unknowns(poster, save_dir, config, posted, poster_state_file)
+    if not pending:
+        log_info("[发布] 本轮没有待发布的文件，只处理了待回查/待补高亮")
+        return result
 
     for index, (stem, txt_path, json_path) in enumerate(pending, 1):
         post_started = time.monotonic()

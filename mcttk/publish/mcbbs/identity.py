@@ -14,6 +14,9 @@ from mcttk.core.utils import save_json_atomic
 
 POST_IDENTITY_NAME = ".mcbbs_posts.json"
 TID_SOURCE_RESPONSE = "发帖响应"
+TID_SOURCE_LOOKUP = "我的帖子回查"
+POST_STATE_POSTED = "posted"
+POST_STATE_UNKNOWN = "unknown"
 
 
 def post_identity_path(save_dir: str) -> str:
@@ -40,7 +43,9 @@ def save_post_identities(path: str, records: dict) -> None:
 
 
 def record_post_identity(save_dir: str, stem: str, *, title: str, base_url: str,
-                         result, now: float | None = None) -> bool:
+                         result, now: float | None = None,
+                         state: str = POST_STATE_POSTED,
+                         tid_source: str = TID_SOURCE_RESPONSE) -> bool:
     """发帖成功后登记这次帖子的身份；写盘失败只告警，不影响已经成功的发帖。"""
     record = {
         "title": str(title or "").strip(),
@@ -49,9 +54,11 @@ def record_post_identity(save_dir: str, stem: str, *, title: str, base_url: str,
         "url": result.url if str(result.url or "").startswith("http") else "",
         "needs_audit": bool(result.needs_audit),
         # tid 只有来自发帖响应才算确认；响应没给 tid 时留给通知回查按标题精确补查
-        "identity_confirmed": bool(result.tid),
-        "tid_source": TID_SOURCE_RESPONSE if result.tid else "",
+        "identity_confirmed": bool(result.tid) and tid_source == TID_SOURCE_RESPONSE,
+        "tid_source": tid_source if result.tid else "",
         "posted_at": int(time.time() if now is None else now),
+        "state": state,
+        "last_error": "",
     }
     path = post_identity_path(save_dir)
     records = load_post_identities(path)
@@ -62,3 +69,42 @@ def record_post_identity(save_dir: str, stem: str, *, title: str, base_url: str,
         log_warning("[MCBBS] 通知帖子身份写入失败: %s", path, exc_info=True)
         return False
     return True
+
+
+def record_unknown_post_identity(save_dir: str, stem: str, *, title: str, base_url: str,
+                                 error: str, now: float | None = None) -> bool:
+    """记录一次「发帖请求可能已成功但结果不明」。
+
+    这不是失败记录，而是阻止下一轮自动重发的待核对记录；后续按「我的帖子」
+    精确标题回查确认后再升级成 posted。
+    """
+    record = {
+        "title": str(title or "").strip(),
+        "base_url": str(base_url or "").strip().rstrip("/"),
+        "tid": None,
+        "url": "",
+        "needs_audit": False,
+        "identity_confirmed": False,
+        "tid_source": "",
+        "posted_at": int(time.time() if now is None else now),
+        "state": POST_STATE_UNKNOWN,
+        "last_error": str(error or "")[:500],
+    }
+    path = post_identity_path(save_dir)
+    records = load_post_identities(path)
+    records[stem] = record
+    try:
+        save_post_identities(path, records)
+    except OSError:
+        log_warning("[MCBBS] 未知发帖结果写入失败: %s", path, exc_info=True)
+        return False
+    return True
+
+
+def load_unknown_post_identities(path: str) -> dict:
+    """读取仍待回查的未知结果记录。"""
+    records = load_post_identities(path)
+    return {
+        stem: record for stem, record in records.items()
+        if isinstance(record, dict) and record.get("state") == POST_STATE_UNKNOWN
+    }

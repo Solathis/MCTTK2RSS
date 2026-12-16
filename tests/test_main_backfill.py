@@ -6,6 +6,11 @@ import pytest
 
 import mcttk.pipeline.mcbbs as main
 import mcttk.publish.mcbbs as mcbbs
+from mcttk.publish.mcbbs.identity import (
+    load_post_identities,
+    post_identity_path,
+    record_unknown_post_identity,
+)
 
 
 class FakePoster:
@@ -121,6 +126,53 @@ class TestBackfillQueue:
 
         assert result == {"success": 0, "failed": 2, "urls": []}
         assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == []
+
+
+class TestUnknownPostRecovery:
+    def test_unknown_post_is_not_republished_and_resolves_by_title(self, env, monkeypatch):
+        tmp_path, config = env
+        _seed(tmp_path, "news_u")
+        record_unknown_post_identity(
+            str(tmp_path), "news_u", title="Minecraft 26.4 快照 9",
+            base_url="https://www.mcbbs.co", error="发帖结果不明",
+        )
+        _write_posted(tmp_path)
+        monkeypatch.setattr(main, "find_thread_tid_by_title", lambda *a, **k: 1234)
+        enqueued = []
+        monkeypatch.setattr(main, "_enqueue_mcbbs_notification",
+                            lambda *a, **k: enqueued.append((a, k)))
+
+        result = main.run_post([], config)
+
+        assert result["success"] == 0
+        assert FakePoster.instances[-1].posted == []
+        assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == ["news_u"]
+        record = load_post_identities(post_identity_path(str(tmp_path)))["news_u"]
+        assert record["state"] == "posted"
+        assert record["tid"] == 1234
+        assert record["tid_source"] == "我的帖子回查"
+        assert enqueued
+
+    def test_unresolved_unknown_stays_blocked(self, env, monkeypatch):
+        tmp_path, config = env
+        _seed(tmp_path, "news_u")
+        record_unknown_post_identity(
+            str(tmp_path), "news_u", title="Minecraft 26.4 快照 9",
+            base_url="https://www.mcbbs.co", error="发帖结果不明",
+        )
+        _write_posted(tmp_path)
+        monkeypatch.setattr(main, "find_thread_tid_by_title", lambda *a, **k: None)
+        enqueued = []
+        monkeypatch.setattr(main, "_enqueue_mcbbs_notification",
+                            lambda *a, **k: enqueued.append((a, k)))
+
+        main.run_post([], config)
+
+        assert FakePoster.instances[-1].posted == []
+        assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == []
+        record = load_post_identities(post_identity_path(str(tmp_path)))["news_u"]
+        assert record["state"] == "unknown"
+        assert not enqueued
 
 
 class TestUnpostedDiscovery:

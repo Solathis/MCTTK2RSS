@@ -4,6 +4,9 @@ import json
 import pytest
 import requests
 
+import mcttk.publish.mcbbs.poster as poster_module
+from mcttk.publish.mcbbs.config import LOGIN_TIMEOUT
+from mcttk.publish.mcbbs.models import PostResultUnknown
 from mcttk.publish.mcbbs.poster import MCBBSPoster
 from mcttk.publish.mcbbs.posting import build_thread_title
 
@@ -101,11 +104,88 @@ class TestTidExtraction:
         response = FakeResponse("", headers={"Location": "forum.php?mod=viewthread&tid=7200"})
         assert _post(response).tid == 7200
 
-    def test_post_url_alone_is_not_mistaken_for_tid(self):
+    def test_post_url_alone_is_not_mistaken_for_tid(self, monkeypatch):
         """响应里没有任何跳转时不能把发帖地址里的参数当成帖子 ID。"""
         html = "<html><body>发帖成功</body></html>"
-        with pytest.raises(RuntimeError, match="发帖结果不明"):
+        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: None)
+        with pytest.raises(PostResultUnknown, match="发帖结果不明"):
             _post(FakeResponse(html, url=f"{BASE}/forum.php?mod=post&action=newthread&fid=45"))
+
+
+class TestUnknownResultLookup:
+    def test_unknown_response_resolves_by_exact_title(self, monkeypatch):
+        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: 9000)
+
+        result = _post(FakeResponse("<html><body>发帖成功</body></html>"))
+
+        assert result.tid == 9000
+        assert result.url == f"{BASE}/thread-9000-1-1.html"
+        assert result.tid_source == "我的帖子回查"
+
+    def test_timeout_resolves_by_exact_title(self, monkeypatch):
+        class TimeoutSession(ScriptedSession):
+            def post(self, url, **kwargs):
+                self.calls.append(("POST", url, kwargs))
+                raise requests.Timeout("read timed out")
+
+        session = TimeoutSession([("GET", "action=newthread", FakeResponse(_newthread_page()))])
+        poster_obj = MCBBSPoster({
+            "base_url": BASE, "forum_fid": 45, "username": "newspaper", "password": "secret",
+        })
+        poster_obj.session = session
+        poster_obj.formhash = FORMHASH
+        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: 9001)
+
+        result = poster_obj.post_thread("标题", "正文")
+
+        assert result.tid == 9001
+
+    def test_unknown_result_is_persisted_before_reraising(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: None)
+        txt_path = tmp_path / "news_x.txt"
+        txt_path.write_text("正文", encoding="utf-8")
+        json_path = tmp_path / "news_x.json"
+        json_path.write_text(json.dumps({"title": "Minecraft 26.4 快照 9"}), encoding="utf-8")
+        poster_obj = _make_poster(FakeResponse("<html><body>发帖成功</body></html>"))
+
+        with pytest.raises(PostResultUnknown):
+            poster_obj.post_news_file(
+                "news_x", str(txt_path), str(json_path), str(tmp_path),
+                no_image=True, attach_json=False,
+            )
+
+        record = json.loads((tmp_path / ".mcbbs_posts.json").read_text(encoding="utf-8"))["news_x"]
+        assert record["state"] == "unknown"
+        assert record["tid"] is None
+        assert "发帖结果不明" in record["last_error"]
+
+
+class TestPostRequestTimeouts:
+    def test_newthread_get_and_submit_post_have_timeout(self):
+        poster_obj = _make_poster(
+            FakeResponse("<script>window.location.href ='thread-7400-1-1.html';</script>")
+        )
+
+        poster_obj.post_thread("标题", "正文")
+
+        assert len(poster_obj.session.calls) == 2
+        assert all(call[2].get("timeout") == LOGIN_TIMEOUT for call in poster_obj.session.calls)
+
+    def test_upload_prepare_get_has_timeout(self, tmp_path):
+        image = tmp_path / "a.png"
+        image.write_bytes(b"data")
+        page = FakeResponse('<script>"hash":"abc123","uid":"1"</script>')
+        session = ScriptedSession([
+            ("GET", "action=newthread", page),
+            ("POST", "swfupload", FakeResponse("123")),
+        ])
+        poster_obj = MCBBSPoster({
+            "base_url": BASE, "forum_fid": 45, "username": "newspaper", "password": "secret",
+        })
+        poster_obj.session = session
+
+        assert poster_obj.upload_image(str(image)) == "123"
+        assert all(call[2].get("timeout") == LOGIN_TIMEOUT for call in session.calls)
 
 
 class TestAuditDetection:

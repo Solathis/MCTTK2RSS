@@ -149,6 +149,18 @@ class FeedbackScraper:
             key: value for key, value in (http_config.get("proxies") or {}).items() if value
         } or None
 
+    def close(self) -> None:
+        """关闭 curl_cffi 会话，长驻进程按篇创建 scraper 时不能累积句柄。"""
+        close = getattr(self.session, "close", None)
+        if callable(close):
+            close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
     def fetch_page(self, url, referer=None, max_retries=3):
         full_url = urljoin(self.base_url, url)
         headers = self.headers.copy()
@@ -488,7 +500,12 @@ def process_feedback_news(news_item: dict, config: dict) -> dict:
     article_started = time.monotonic()
     log_info("[Feedback] 开始处理文章: %s", news_item.get('title', ''))
     scraper = FeedbackScraper(config)
-    article_content = scraper.fetch_article_content(news_item['url'])
+    try:
+        article_content = scraper.fetch_article_content(news_item['url'])
+    finally:
+        close = getattr(scraper, "close", None)
+        if callable(close):
+            close()
     if not article_content:
         log_error("[Feedback] 无法获取文章内容: %s", news_item.get('url', ''))
         return None

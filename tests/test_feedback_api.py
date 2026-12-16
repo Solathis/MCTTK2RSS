@@ -155,6 +155,22 @@ class TestApiPath:
             "Retry-After": "5",
         }
 
+    def test_close_closes_curl_session(self, monkeypatch):
+        class ClosableSession:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        session = ClosableSession()
+        monkeypatch.setattr(feedback, "cffi_requests", FakeCurlCffi(session))
+
+        scraper = feedback.FeedbackScraper(_cfg())
+        scraper.close()
+
+        assert session.closed is True
+
     def test_lists_articles_via_api(self, monkeypatch):
         session = _install(monkeypatch, [_section_route()])
 

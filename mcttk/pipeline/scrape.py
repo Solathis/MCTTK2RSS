@@ -142,6 +142,7 @@ def _fetch_all_news(config: dict) -> list:
     feedback_config = config.get('feedback_site', {})
     if feedback_config.get('enabled', False):
         feedback_started = time.monotonic()
+        scraper = None
         try:
             scraper = FeedbackScraper(config)
             feedback_sections = scraper.get_latest_articles()
@@ -171,6 +172,11 @@ def _fetch_all_news(config: dict) -> list:
             log_warning("[主] Feedback 不可用（curl_cffi 未安装？）: %s", e)
         except Exception as e:
             log_error("[主] Feedback 获取失败: %s", e, exc_info=True)
+        finally:
+            if scraper is not None:
+                close = getattr(scraper, "close", None)
+                if callable(close):
+                    close()
     else:
         log_debug("[主] feedback_site 未启用，跳过")
 

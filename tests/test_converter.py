@@ -86,7 +86,7 @@ class TestMdLinksToBBCode:
 
     def test_bbcode_url_attribute_cannot_be_closed_early(self):
         out = _md_links_to_bbcode("[说明](https://example.com/a[b])")
-        assert "[url=https://example.com/a%5Bb%5D]说明[/url]" == out
+        assert out == "[url=https://example.com/a%5Bb%5D]说明[/url]"
 
 
 # ── _parse_date ──────────────────────────────────────

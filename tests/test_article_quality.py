@@ -1,8 +1,9 @@
 """test_article_quality.py — 空正文与全文翻译失败不再当成成功文章。"""
 
+from bs4 import BeautifulSoup
+
 import mcttk.news.feedback as feedback
 import mcttk.news.scraper as scraper
-from bs4 import BeautifulSoup
 from mcttk.news.parser import extract_blocks_in_order
 from mcttk.news.translator import all_translatable_blocks_failed
 

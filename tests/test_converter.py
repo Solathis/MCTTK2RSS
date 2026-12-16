@@ -64,6 +64,14 @@ class TestMdLinksToBBCode:
         assert "[url=https://x.com/b]链接[/url]" in result
         assert "![url=" not in result
 
+    def test_image_nested_in_link_is_restored(self):
+        out = _md_links_to_bbcode(
+            "[![a](https://img.example/p.png)](https://example.com)"
+        )
+        assert "\x00MCTTK" not in out
+        assert "[img]https://img.example/p.png[/img]" in out
+        assert "[url=https://example.com]" in out
+
     def test_inline_image_isolated_on_own_line(self):
         assert _md_links_to_bbcode("看这张图 ![示意图](https://x.com/a.png) 很清楚") == (
             "看这张图\n[img]https://x.com/a.png[/img]\n很清楚"

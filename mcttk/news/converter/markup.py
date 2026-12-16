@@ -62,8 +62,10 @@ def _md_links_to_bbcode(text: str) -> str:
 
     text = rewrite_md_links(text, render_link)
     text = escape_bbcode_text(text)
-    for index, fragment in enumerate(stored):
-        text = text.replace(_PLACEHOLDER.format(index), fragment)
+    # 后生成的片段可能把先生成的占位符包在链接文字里，必须倒序还原：
+    # 先展开外层链接，再展开其中嵌套的图片占位符
+    for index in range(len(stored) - 1, -1, -1):
+        text = text.replace(_PLACEHOLDER.format(index), stored[index])
     text = re.sub(r'[ \t]*\n\[img\]', '\n[img]', text)
     text = re.sub(r'\[/img\]\n[ \t]*', '[/img]\n', text)
     return text.strip()

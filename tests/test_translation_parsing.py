@@ -229,3 +229,28 @@ class TestTranslateBlocksParsing:
         blocks = translate_blocks(_blocks("hi"), config=config, glossary={})
 
         assert blocks[0]["translated_text"] == "好"
+
+
+class TestTranslateBlocksBatchIsolation:
+    def test_serial_batch_exception_keeps_other_batches(self, monkeypatch):
+        """单线程默认路径下，一个批次抛异常不能丢掉另一批已完成的译文。"""
+        calls = []
+
+        def fake_translate(text, **kwargs):
+            calls.append(text)
+            if len(calls) == 1:
+                return json.dumps(
+                    {"translations": [{"id": "t0000", "translated_text": "你好"}]},
+                    ensure_ascii=False,
+                )
+            raise TypeError("'NoneType' object is not subscriptable")
+
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
+        config = _cfg()
+        config["concurrency"]["batch_max_items"] = 1
+
+        blocks = translate_blocks(_blocks("Hello", "World"), config=config, glossary={})
+
+        assert len(calls) == 2
+        assert blocks[0]["translated_text"] == "你好"
+        assert not blocks[1].get("translated_text")

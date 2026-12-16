@@ -608,7 +608,10 @@ def translate_blocks(blocks: list, config=None, glossary=None) -> list:
 
     if max_workers <= 1:
         for i, batch in enumerate(batches):
-            translate_idx_to_translation.update(translate_batch(i, batch))
+            try:
+                translate_idx_to_translation.update(translate_batch(i, batch))
+            except Exception as e:  # noqa: BLE001 - 与并发分支一致：单批异常不中断整篇
+                log_error(f"[翻译] 批次异常: {e}")
     else:
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = {executor.submit(translate_batch, i, b): i for i, b in enumerate(batches)}

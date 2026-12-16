@@ -7,7 +7,13 @@ import requests
 
 import mcttk.publish.mcbbs.login as mcbbs_login
 from mcttk.publish.mcbbs.config import DEFAULT_LOGIN_RETRY, LOGIN_TIMEOUT, load_poster_config
-from mcttk.publish.mcbbs.login import LoginRejected, LoginRetryable, _login_with_captcha, _scrub_login_html
+from mcttk.publish.mcbbs.login import (
+    LoginRejected,
+    LoginRetryable,
+    _login_with_captcha,
+    _scrub_login_html,
+    _verify_login,
+)
 from mcttk.publish.mcbbs.poster import MCBBSPoster
 
 BASE = "https://www.mcbbs.co"
@@ -169,6 +175,16 @@ class TestLoginRetry:
         assert _make_poster().login() is True
         assert session.calls
         assert all(kwargs.get("timeout") == LOGIN_TIMEOUT for _, _, kwargs in session.calls)
+
+    def test_verify_login_missing_formhash_is_retryable(self):
+        session = ScriptedSession([
+            ("GET", "forum.php", FakeResponse(
+                "<script>discuz_uid = '42';</script><html>没有 formhash</html>"
+            )),
+        ])
+
+        with pytest.raises(LoginRetryable, match="formhash"):
+            _verify_login(session, BASE)
 
 
 class TestHttpConfig:

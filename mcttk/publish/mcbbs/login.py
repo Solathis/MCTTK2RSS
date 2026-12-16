@@ -128,7 +128,10 @@ def _verify_login(session: requests.Session, base_url: str) -> str:
     uid = re.search(r"discuz_uid\s*=\s*'(\d+)'", r.text)
     if not uid or uid.group(1) == "0":
         raise LoginRetryable("登录验证失败：discuz_uid=0")
-    return extract_formhash(r.text)
+    try:
+        return extract_formhash(r.text)
+    except ValueError as e:
+        raise LoginRetryable(f"登录后页面缺少 formhash（{e}）") from None
 
 
 def _init_ocr():

@@ -77,7 +77,8 @@ class TestLogFile:
     def test_foreign_handler_does_not_suppress_stdout_fallback(self, capsys):
         """pytest 自己挂的 handler 不能挡住 mcttk 的兜底输出。"""
         log_setup.reset_logging()
-        logger = log_setup.get_logger()
+        # 直接拿原始 logger 并只挂外来 handler，模拟首次记录日志前宿主已加过 handler
+        logger = log_setup.logging.getLogger(log_setup.LOGGER_NAME)
         logger.addHandler(log_setup.logging.NullHandler())
 
         log_setup.log_info("外来 handler 下的兜底输出")

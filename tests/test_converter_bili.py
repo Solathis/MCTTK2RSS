@@ -388,7 +388,7 @@ class TestConvertBiliHtmlFile:
                         "blocks": [_block("p", "Hello", "你好")]}, ensure_ascii=False),
             encoding="utf-8",
         )
-        with unittest.mock.patch("mcttk.news.converter.log_debug"):
+        with unittest.mock.patch("mcttk.news.converter.files.log_debug"):
             out = convert_bili_html_file(str(json_path), output_prefix=str(tmp_path / "news_x"))
 
         assert out == str(tmp_path / "news_x.html")
@@ -410,7 +410,7 @@ class TestConvertBiliOpusFile:
                        ensure_ascii=False),
             encoding="utf-8",
         )
-        with unittest.mock.patch("mcttk.news.converter.log_debug"):
+        with unittest.mock.patch("mcttk.news.converter.files.log_debug"):
             out = convert_bili_opus_file(str(json_path), output_prefix=str(tmp_path / "news_x"))
 
         assert out == str(tmp_path / "news_x.opus.json")

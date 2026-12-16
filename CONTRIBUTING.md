@@ -88,7 +88,13 @@ MCTTK/
 │   │   ├── feedback.py        # Feedback 站点抓取与文章处理
 │   │   ├── parser.py          # HTML 到结构化内容块
 │   │   ├── translator.py      # AI 翻译、批量重试与文章摘要
-│   │   └── converter.py       # JSON → BBCode/Markdown/专栏产物
+│   │   └── converter/         # JSON → BBCode/Markdown/专栏产物
+│   │       ├── helpers.py     # 正文限长、块选择等共用辅助
+│   │       ├── markup.py      # BBCode / Markdown 文本转换
+│   │       ├── renderers.py   # BBCode / Markdown 渲染器
+│   │       ├── core.py        # J2MMConverter 主转换器
+│   │       ├── files.py       # JSON 读取与产物落盘
+│   │       └── cli.py         # 转换器命令行入口
 │   ├── publish/
 │   │   ├── mcbbs/             # MCBBS 发帖包：config/login/forum/highlight/identity/poster/cli
 │   │   └── bili/              # B站投稿包：poster/identity/html/opus/wbi
@@ -312,7 +318,7 @@ MCTTK/
 - `FeedbackScraper` — Feedback 网站爬虫类（使用 curl_cffi 绕过 Cloudflare）
 - `process_feedback_news(news_item, config)` — 完整处理单篇 Feedback 文章
 
-### mcttk/news/converter.py
+### mcttk/news/converter/
 
 - `J2MMConverter` — 主转换器类
   - `convert_to_bbcode(json_data)` — 转为 MCBBS BBCode 格式

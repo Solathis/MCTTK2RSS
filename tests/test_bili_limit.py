@@ -119,7 +119,7 @@ class TestFitBodyLimit:
     def test_everything_dropped_when_still_over(self):
         """只剩译文也超限时把能丢的都丢完，不截断译文（该精简文章的是作者）。"""
         blocks = _bilingual_pairs(4)
-        with unittest.mock.patch("mcttk.news.converter.log_warning") as warning:
+        with unittest.mock.patch("mcttk.news.converter.helpers.log_warning") as warning:
             trimmed = self._convert(blocks, 10)
         assert _english(trimmed) == []
         assert len(_chinese(trimmed)) == 4
@@ -128,7 +128,7 @@ class TestFitBodyLimit:
     def test_no_original_keeps_article(self):
         """不是双语的文章超限时原样返回，不截断译文。"""
         blocks = [_block("p", "", f"中 {index:02d}") for index in range(4)]
-        with unittest.mock.patch("mcttk.news.converter.log_warning") as warning:
+        with unittest.mock.patch("mcttk.news.converter.helpers.log_warning") as warning:
             paragraphs = self._convert(blocks, 10)
         assert len(_chinese(paragraphs)) == 4
         assert warning.called
@@ -233,7 +233,7 @@ class TestLimitsThroughFileEntry:
         json_path = tmp_path / "news_x.json"
         json_path.write_text(json.dumps(_data(_bilingual_pairs(6)), ensure_ascii=False),
                              encoding="utf-8")
-        with unittest.mock.patch("mcttk.news.converter.log_debug"):
+        with unittest.mock.patch("mcttk.news.converter.files.log_debug"):
             convert_bili_opus_file(
                 str(json_path), output_prefix=str(tmp_path / "news_x"), max_body_chars=60,
             )

@@ -211,6 +211,15 @@ class TestHttpConfig:
         assert cfg["http"]["proxies"]["https"] == "http://proxy.example:8080"
         assert MCBBSPoster(cfg).http_config["verify_ssl"] is False
 
+    def test_attach_json_false_is_preserved(self, tmp_path):
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps({
+            "mcbbs": {"attach_json": False},
+            "retry": {"login": {}},
+        }), encoding="utf-8")
+
+        assert load_poster_config(str(path))["attach_json"] is False
+
 
 class TestCaptchaLogin:
     def test_uses_hash_from_failed_login_response(self, monkeypatch, _isolated_login_env):

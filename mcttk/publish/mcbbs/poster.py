@@ -44,6 +44,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         self.login_retry = dict(config.get("login_retry") or {})
         self.highlight = _merge_highlight(config.get("highlight"))
         self.http_config = config.get("http") or {}
+        self.attach_json = bool(config.get("attach_json", True))
         self.session = None
         self.formhash = None
 
@@ -285,7 +286,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
                     log_warning(f"    ⚠ 图片上传失败，继续无图发帖: {e}")
 
         # 上传 JSON 附件并追加到正文末尾
-        if attach_json and os.path.exists(json_path):
+        if attach_json and self.attach_json and os.path.exists(json_path):
             try:
                 json_aid = self.upload_file(json_path, mime_type="text/plain")  # Discuz 不接受 application/json
                 message += f"\n\n[attach]{json_aid}[/attach]"

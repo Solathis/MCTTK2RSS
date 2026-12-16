@@ -212,7 +212,10 @@ def main():
     try:
         if args.post_only:
             if args.publish in ("all", "mcbbs"):
-                result = run_post_only(config, config_path=args.config)
+                result = run_post_only(
+                    config, config_path=args.config,
+                    no_image=args.no_image, no_json=args.no_json,
+                )
                 stats["posted"] = result["success"]
                 stats["post_failed"] = result["failed"]
             if args.publish in ("all", "bilibili"):

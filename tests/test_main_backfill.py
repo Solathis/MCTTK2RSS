@@ -20,6 +20,7 @@ class FakePoster:
         self.config = config
         self.posted = []
         self.records = []
+        self.options = []
         FakePoster.instances.append(self)
 
     def login(self):
@@ -29,6 +30,7 @@ class FakePoster:
                        no_image=False, attach_json=True):
         self.posted.append(stem)
         self.records.append((stem, txt_path, json_path))
+        self.options.append({"no_image": no_image, "attach_json": attach_json})
         return f"https://example.invalid/{stem}"
 
 
@@ -208,6 +210,17 @@ class TestUnpostedDiscovery:
         poster_inst = FakePoster.instances[-1]
         assert poster_inst.posted == ["news_a"]
         _assert_paths_match_stems(tmp_path, poster_inst.records)
+
+    def test_post_only_forwards_no_image_and_no_json(self, env):
+        tmp_path, config = env
+        _seed(tmp_path, "news_a")
+        _write_posted(tmp_path)
+
+        main.run_post_only(config, no_image=True, no_json=True)
+
+        assert FakePoster.instances[-1].options == [
+            {"no_image": True, "attach_json": False},
+        ]
 
 
 class TestConfigPath:

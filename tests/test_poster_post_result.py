@@ -6,7 +6,7 @@ import requests
 
 import mcttk.publish.mcbbs.poster as poster_module
 from mcttk.publish.mcbbs.config import LOGIN_TIMEOUT
-from mcttk.publish.mcbbs.models import PostResultUnknown
+from mcttk.publish.mcbbs.models import PostResult, PostResultUnknown
 from mcttk.publish.mcbbs.poster import MCBBSPoster
 from mcttk.publish.mcbbs.posting import build_thread_title
 
@@ -239,6 +239,29 @@ class TestPostNewsFile:
         assert identity["news_x"]["tid"] == 7400
         assert identity["news_x"]["url"] == url
         assert identity["news_x"]["identity_confirmed"] is True
+
+    def test_attach_json_false_config_skips_attachment(self, tmp_path):
+        txt_path = tmp_path / "news_x.txt"
+        txt_path.write_text("正文", encoding="utf-8")
+        json_path = tmp_path / "news_x.json"
+        json_path.write_text(json.dumps({"title": "Minecraft 26.4 快照 9"}), encoding="utf-8")
+        poster_obj = MCBBSPoster({
+            "base_url": BASE, "forum_fid": 45, "username": "newspaper",
+            "password": "secret", "attach_json": False,
+        })
+        calls = []
+        poster_obj.upload_file = lambda *a, **k: calls.append((a, k))
+        poster_obj.post_thread = lambda *a, **k: PostResult(
+            f"{BASE}/thread-7400-1-1.html", 7400, False,
+        )
+        poster_obj._register_highlight = lambda *a, **k: None
+
+        poster_obj.post_news_file(
+            "news_x", str(txt_path), str(json_path), str(tmp_path),
+            no_image=True, attach_json=True,
+        )
+
+        assert calls == []
 
 
 class TestBuildThreadTitle:

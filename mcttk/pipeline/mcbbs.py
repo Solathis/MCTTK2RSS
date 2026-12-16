@@ -210,7 +210,8 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
     return result
 
 
-def run_post_only(config: dict, config_path: str | None = None) -> dict:
+def run_post_only(config: dict, config_path: str | None = None, no_image: bool = False,
+                  no_json: bool = False) -> dict:
     """仅发布 output 目录中未发布的文件"""
     from mcttk.publish.mcbbs import MCBBSPoster, load_poster_config
 
@@ -270,7 +271,10 @@ def run_post_only(config: dict, config_path: str | None = None) -> dict:
         post_started = time.monotonic()
         log_info("[发布] %d/%d 开始发帖: %s", index, len(pending), stem)
         try:
-            url = poster.post_news_file(stem, txt_path, json_path, save_dir)
+            url = poster.post_news_file(
+                stem, txt_path, json_path, save_dir,
+                no_image=no_image, attach_json=not no_json,
+            )
             posted.add(stem)
             save_posted(poster_state_file, posted)
             result["success"] += 1

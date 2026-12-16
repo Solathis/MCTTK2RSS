@@ -12,6 +12,7 @@ from mcttk.publish.mcbbs.forum import (
     _bold_family,
     _dump_threads_html,
     _forum_excluded,
+    _is_my_threads_list_page,
     _normalize_title,
     _parse_forum_threads,
     _parse_moderation_result,
@@ -83,11 +84,12 @@ class HighlightMixin:
             log_warning(f"    ⚠ 高亮未生效（tid={tid}）: {reason}")
         return ok, reason
 
-    def fetch_my_threads(self, pages: int = 2) -> list[MyThread]:
+    def fetch_my_threads(self, pages: int = 2) -> list[MyThread] | None:
         """拉「我的帖子」列表，返回 MyThread 列表；待审核、回收站的帖子也在里面。
 
         待审核/回收站的帖子按 tid 倒序排在最前，但我们可能又发了几篇，所以留一点
-        余量（默认两页）。解析不出内容时把页面落盘，方便对上站点的自定义模板。
+        余量（默认两页）。解析不出内容时把页面落盘，方便对上站点的自定义模板；
+        页面无法确认为列表（风控/登录/改版）时返回 None，不能当成「账号没有帖子」。
         """
         if not self.session:
             raise RuntimeError("未登录，请先调用 login()")
@@ -104,7 +106,11 @@ class HighlightMixin:
             if not page_threads:
                 if page == 1:
                     path = _dump_threads_html(response.text)
-                    log_warning("    ⚠ 「我的帖子」没有解析出任何帖子（页面已存: %s）", path or "落盘失败")
+                    if not _is_my_threads_list_page(response.text):
+                        log_warning("    ⚠ 「我的帖子」页面无法确认为帖子列表（页面已存: %s）",
+                                    path or "落盘失败")
+                        return None
+                    log_debug("    · 「我的帖子」列表为空（页面已存: %s）", path or "落盘失败")
                 break
             for item in page_threads:
                 if item.tid not in seen:
@@ -303,6 +309,9 @@ class HighlightMixin:
             threads = self.fetch_my_threads()
         except (requests.RequestException, RuntimeError) as e:
             log_warning("    ⚠ 拉取「我的帖子」失败（下轮重试，不算失败）: %s", e)
+            return
+        if threads is None:
+            log_warning("    ⚠ 「我的帖子」页面无法确认为列表（下轮重试，不算失败）")
             return
         if not threads:
             log_warning("    ⚠ 「我的帖子」里没有任何可用条目，无法补齐帖子 ID")
@@ -658,6 +667,9 @@ class HighlightMixin:
                  "no_color": 0, "recycled": 0, "excluded": 0, "site_bold": 0, "expired": 0,
                  "pruned": 0}
         threads = self.fetch_my_threads(pages=pages)
+        if threads is None:
+            log_warning("    ⚠ 「我的帖子」页面无法确认为列表，跳过历史登记")
+            return stats
         stats["threads"] = len(threads)
         if not threads:
             return stats

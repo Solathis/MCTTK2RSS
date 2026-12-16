@@ -19,6 +19,15 @@ _TID_IN_ANCHOR_RE = re.compile(
     # 早期只认 -1-1 时整页都当"没有标题"，版块列表只能读到第 1 页。
     r'href="(?:forum\.php\?mod=viewthread&(?:amp;)?tid=(\d+)|thread-(\d+)-\d+-\d+\.html)'
 )
+# 「我的帖子」页面有效性：必须看到 Discuz 页面骨架且不能是登录/风控/错误提示页。
+# 空列表与“页面根本没解析出来”是两回事，后者不能当成可靠快照。
+_MY_THREADS_PAGE_RE = re.compile(
+    r'id\s*=\s*["\'](?:ct|pt)["\']|do=thread|class\s*=\s*["\'][^"\']*\btbmu\b', re.I
+)
+_MY_THREADS_INVALID_RE = re.compile(
+    r'id\s*=\s*["\']messagetext["\']|您需要登录|请先登录|登录后查看|seccode|验证码|没有权限',
+    re.I,
+)
 _FORUM_LINK_RE = re.compile(
     r'forum\.php\?mod=forumdisplay&(?:amp;)?fid=(\d+)[^"]*"[^>]*>([^<]{1,40})</a>', re.I
 )
@@ -162,6 +171,14 @@ def _parse_my_threads(html: str) -> list[MyThread]:
     return threads
 
 
+def _is_my_threads_list_page(html: str) -> bool:
+    """页面是否可确认为「我的帖子」列表（允许确实为空），而不是风控/登录页。"""
+    page = html or ""
+    if not page or _MY_THREADS_INVALID_RE.search(page):
+        return False
+    return bool(_MY_THREADS_PAGE_RE.search(page))
+
+
 def find_thread_tids_by_title(poster, title: str, *, pages: int = 2) -> set[int] | None:
     """从「我的帖子」里按精确标题收集候选 tid。
 
@@ -174,6 +191,9 @@ def find_thread_tids_by_title(poster, title: str, *, pages: int = 2) -> set[int]
         threads = poster.fetch_my_threads(pages=pages)
     except (requests.RequestException, RuntimeError) as exc:
         log_warning("[MCBBS] 读取「我的帖子」失败，无法按标题补帖子 ID: %s", exc)
+        return None
+    if threads is None:
+        log_warning("[MCBBS] 「我的帖子」页面无法确认是列表，不据此认领帖子 ID: %s", title)
         return None
     return {
         item.tid for item in threads

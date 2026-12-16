@@ -144,7 +144,7 @@ def _list_html(*rows) -> str:
                       f"{forum}</a></td>" if forum else "")
         parts.append(f"<tbody><tr><th><a href=\"{href}\"{title_class}>{title}</a></th>"
                      f'<td class="num"><a href="{href}">3</a></td>{forum_cell}</tr></tbody>')
-    return "".join(parts)
+    return f'<div id="ct">{"".join(parts)}</div>'
 
 
 class TestMyThreadsParser:
@@ -193,6 +193,32 @@ class TestMyThreadsParser:
 
     def test_unknown_markup_returns_empty(self):
         assert mcbbs_forum._parse_my_threads("<html><body>登录后查看</body></html>") == []
+
+
+class TestMyThreadsPageValidation:
+    @pytest.fixture(autouse=True)
+    def _tmp_debug_dir(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(mcbbs_forum, "_login_debug_dir", lambda: str(tmp_path))
+
+    def test_valid_empty_page_is_empty_list(self):
+        session = SweepSession(list_html='<div id="ct"></div>')
+
+        assert _make_poster(session).fetch_my_threads() == []
+
+    def test_login_or_risk_page_returns_none(self):
+        for html in (
+            "<html><body>登录后查看</body></html>",
+            '<div id="ct"><div id="messagetext">请先登录</div></div>',
+        ):
+            session = SweepSession(list_html=html)
+            assert _make_poster(session).fetch_my_threads() is None
+
+    def test_invalid_page_is_not_treated_as_empty_snapshot(self):
+        class FakePoster:
+            def fetch_my_threads(self, pages=2):
+                return None
+
+        assert mcbbs_forum.find_thread_tids_by_title(FakePoster(), "标题") is None
 
 
 class TestThreadProbe:

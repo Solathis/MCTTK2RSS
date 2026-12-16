@@ -337,3 +337,34 @@ class TestExpiry:
 
         assert result["queued"] == 1
         assert (tmp_path / "notify" / "inbox" / "news_a.txt").is_file()
+
+
+class TestLedgerWriteFailure:
+    def test_expired_entry_is_kept_when_ledger_write_fails(self, tmp_path, monkeypatch):
+        config = _config(tmp_path, pending_max_age_hours=1)
+        json_path = _write_article(tmp_path)
+        notify.enqueue_mcbbs_notification(
+            config, "news_a", json_path, MCBBS_URL, now=_now() - 2 * 3600,
+        )
+        assert notify.ensure_baseline(config)
+        _visible(monkeypatch, False)
+        real_save = notify_store._save_ledger
+
+        def fail(*args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(notify_store, "_save_ledger", fail)
+
+        result = notify.recheck_pending(config)
+
+        assert result == {"checked": 1, "queued": 0, "pending": 1, "dropped": 0}
+        assert "news_a" in _pending(tmp_path)
+        assert "news_a" not in _ledger(tmp_path).get("stems", {})
+
+        monkeypatch.setattr(notify_store, "_save_ledger", real_save)
+        result = notify.recheck_pending(config)
+
+        assert result["dropped"] == 1
+        assert _pending(tmp_path) == {}
+        reason = _ledger(tmp_path)["stems"]["news_a"]["platforms"]["mcbbs"]["reason"]
+        assert reason == "expired"

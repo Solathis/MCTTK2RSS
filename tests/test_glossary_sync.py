@@ -1,6 +1,7 @@
 """test_glossary_sync.py — 词表分层：同步脚本、快速匹配、注入策略"""
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -27,6 +28,9 @@ from mcttk.tools.sync_glossary import (
     namespace_of,
     parse_tsv,
     rows_from_lang,
+)
+from mcttk.tools.sync_glossary import (
+    main as sync_main,
 )
 
 # ── tools/sync_glossary.py ───────────────────────────
@@ -505,3 +509,24 @@ class TestTranslateBlocksWiring:
         assert "Speed → 迅捷" in self._run(monkeypatch, glossary, "Speed")
         assert "Speed → 迅捷" not in self._run(monkeypatch, glossary, "Speed up the game")
 
+
+class TestPublicOutputPermissions:
+    @pytest.mark.skipif(os.name != "posix", reason="文件权限位只在 POSIX 上有意义")
+    def test_glossary_outputs_are_readable_by_container(self, tmp_path):
+        en_path = tmp_path / "en_us.json"
+        zh_path = tmp_path / "zh_cn.json"
+        en_path.write_text(json.dumps({"block.minecraft.sulfur": "Sulfur"}), encoding="utf-8")
+        zh_path.write_text(json.dumps({"block.minecraft.sulfur": "硫黄"}), encoding="utf-8")
+        out = tmp_path / "glossary.auto.json"
+        out.write_text("{}", encoding="utf-8")
+        out.chmod(0o600)
+        index_out = tmp_path / "glossary.auto.index.json"
+
+        code = sync_main([
+            "--lang", str(en_path), str(zh_path),
+            "--out", str(out), "--index-out", str(index_out),
+        ])
+
+        assert code == 0
+        assert out.stat().st_mode & 0o044 == 0o044
+        assert index_out.stat().st_mode & 0o044 == 0o044

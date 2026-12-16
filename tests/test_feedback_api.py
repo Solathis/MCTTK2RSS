@@ -143,6 +143,34 @@ def _section_route(payload=None, status=200):
 
 
 class TestApiPath:
+    def test_safe_response_headers_drop_set_cookie(self):
+        headers = {
+            "Set-Cookie": "SESSDATA=secret",
+            "Content-Type": "text/html",
+            "Retry-After": "5",
+        }
+
+        assert feedback._safe_response_headers(headers) == {
+            "Content-Type": "text/html",
+            "Retry-After": "5",
+        }
+
+    def test_close_closes_curl_session(self, monkeypatch):
+        class ClosableSession:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        session = ClosableSession()
+        monkeypatch.setattr(feedback, "cffi_requests", FakeCurlCffi(session))
+
+        scraper = feedback.FeedbackScraper(_cfg())
+        scraper.close()
+
+        assert session.closed is True
+
     def test_lists_articles_via_api(self, monkeypatch):
         session = _install(monkeypatch, [_section_route()])
 
@@ -197,6 +225,17 @@ class TestApiPath:
 
 
 class TestHtmlFallback:
+    def test_fetch_page_uses_configured_proxy(self, monkeypatch):
+        session = _install(monkeypatch, [("/hc/en-us/categories/kb", FakeResponse(200, text=KB_HTML))])
+        config = _cfg(use_api=False)
+        config["http"]["proxies"] = {"http": "", "https": "http://proxy.example:8080"}
+
+        feedback.FeedbackScraper(config).get_latest_articles()
+
+        assert session.calls
+        assert all(call.get("proxies") == {"https": "http://proxy.example:8080"}
+                   for call in session.calls)
+
     def test_api_403_falls_back_to_kb_page(self, monkeypatch):
         session = _install(
             monkeypatch,
@@ -224,6 +263,24 @@ class TestHtmlFallback:
         _install(monkeypatch, [("/hc/en-us/categories/kb", FakeResponse(200, text=KB_HTML))])
 
         result = feedback.FeedbackScraper(_cfg(section_id=None)).get_latest_articles()
+
+        assert SECTION_NAME in result
+
+    def test_section_without_name_is_skipped(self, monkeypatch):
+        _install(monkeypatch, [("/hc/en-us/categories/kb", FakeResponse(200, text=KB_HTML))])
+        config = _cfg(use_api=False)
+        config["feedback_site"]["sections"] = [
+            {"section_id": SECTION_ID, "enabled": True, "articles_count": 3},
+        ]
+
+        assert feedback.FeedbackScraper(config).get_latest_articles() == {}
+
+    def test_bad_articles_count_falls_back(self, monkeypatch):
+        _install(monkeypatch, [("/hc/en-us/categories/kb", FakeResponse(200, text=KB_HTML))])
+
+        result = feedback.FeedbackScraper(
+            _cfg(use_api=False, articles_count="oops")
+        ).get_latest_articles()
 
         assert SECTION_NAME in result
 

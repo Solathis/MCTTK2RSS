@@ -1,6 +1,7 @@
 """mcttk/cli.py — 命令行入口、运行日志与配置摘要。"""
 
 import argparse
+import contextlib
 import glob
 import hashlib
 import io
@@ -22,7 +23,12 @@ from mcttk.core.log_setup import (
     setup_logging,
 )
 from mcttk.core.utils import CONFIG_DIR, PROJECT_ROOT, load_dotenv
-from mcttk.pipeline.bili import _bili_config_summary, run_post_bili, run_post_only_bili
+from mcttk.pipeline.bili import (
+    _bili_config_summary,
+    _has_pending_bili_retries,
+    run_post_bili,
+    run_post_only_bili,
+)
 from mcttk.pipeline.mcbbs import (
     _has_pending_mcbbs_highlights,
     _has_unposted_mcbbs,
@@ -32,8 +38,6 @@ from mcttk.pipeline.mcbbs import (
 from mcttk.pipeline.scrape import run_scrape
 
 PROJECT_DIR = PROJECT_ROOT
-
-load_dotenv(PROJECT_DIR)
 
 def load_main_config() -> dict:
     """加载统一配置"""
@@ -143,9 +147,12 @@ def main():
             "  python main.py --post-only        # 只发布已翻译的文件\n"
         )
     )
-    parser.add_argument("--dry-run", action="store_true", help="仅检测新新闻，不实际处理")
-    parser.add_argument("--scrape-only", action="store_true", help="只爬取+翻译+转换，不发布")
-    parser.add_argument("--post-only", action="store_true", help="只发布 output 目录中未发布的文件")
+    # 三个运行模式互斥：尤其是 --dry-run 不能被 --post-only 的分支抢先执行，
+    # 否则用户以为在预演，实际会登录并发帖/投稿。组合错误时直接在解析阶段退出。
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--dry-run", action="store_true", help="仅检测新新闻，不实际处理")
+    mode_group.add_argument("--scrape-only", action="store_true", help="只爬取+翻译+转换，不发布")
+    mode_group.add_argument("--post-only", action="store_true", help="只发布 output 目录中未发布的文件")
     parser.add_argument("--no-image", action="store_true", help="发布时跳过图片上传（MCBBS）")
     parser.add_argument("--no-json", action="store_true", help="发布时跳过 JSON 附件上传（MCBBS）")
     parser.add_argument(
@@ -159,8 +166,17 @@ def main():
     parser.add_argument("--config", help="指定配置文件路径")
     args = parser.parse_args()
 
-    # 设置输出编码
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
+    # 环境变量在真正运行时才加载：import cli 不应该污染测试进程的环境。
+    load_dotenv(PROJECT_DIR)
+
+    # 设置输出编码；无 buffer 的宿主（测试替换的 sys.stdout 等）降级为 reconfigure。
+    if hasattr(sys.stdout, "buffer"):
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
+    else:
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if callable(reconfigure):
+            with contextlib.suppress(OSError, ValueError):
+                reconfigure(encoding='utf-8', line_buffering=True)
 
     # 初始化日志系统（级别/目录/保留天数可用环境变量覆盖，见 mcttk/core/log_setup.py）
     setup_logging()
@@ -209,7 +225,10 @@ def main():
     try:
         if args.post_only:
             if args.publish in ("all", "mcbbs"):
-                result = run_post_only(config, config_path=args.config)
+                result = run_post_only(
+                    config, config_path=args.config,
+                    no_image=args.no_image, no_json=args.no_json,
+                )
                 stats["posted"] = result["success"]
                 stats["post_failed"] = result["failed"]
             if args.publish in ("all", "bilibili"):
@@ -231,7 +250,11 @@ def main():
             # 帖子高亮都在等下一轮，不靠新文章触发
             has_mcbbs_work = (_has_unposted_mcbbs(config)
                               or _has_pending_mcbbs_highlights(config))
-            can_backfill = publish_target in ("all", "mcbbs") and has_mcbbs_work
+            has_bili_work = _has_pending_bili_retries(config)
+            can_backfill = (
+                (publish_target in ("all", "mcbbs") and has_mcbbs_work)
+                or (publish_target in ("all", "bilibili") and has_bili_work)
+            )
 
             if publish_target == "none":
                 if processed:

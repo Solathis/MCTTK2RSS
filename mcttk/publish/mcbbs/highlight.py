@@ -12,6 +12,7 @@ from mcttk.publish.mcbbs.forum import (
     _bold_family,
     _dump_threads_html,
     _forum_excluded,
+    _is_my_threads_list_page,
     _normalize_title,
     _parse_forum_threads,
     _parse_moderation_result,
@@ -83,11 +84,13 @@ class HighlightMixin:
             log_warning(f"    ⚠ 高亮未生效（tid={tid}）: {reason}")
         return ok, reason
 
-    def fetch_my_threads(self, pages: int = 2) -> list[MyThread]:
+    def fetch_my_threads(self, pages: int = 2) -> list[MyThread] | None:
         """拉「我的帖子」列表，返回 MyThread 列表；待审核、回收站的帖子也在里面。
 
         待审核/回收站的帖子按 tid 倒序排在最前，但我们可能又发了几篇，所以留一点
-        余量（默认两页）。解析不出内容时把页面落盘，方便对上站点的自定义模板。
+        余量（默认两页）。解析不出内容时把页面落盘，方便对上站点的自定义模板；
+        任意一页无法确认为列表（风控/登录/改版）时返回 None，不能当成「账号没有帖子」，
+        也不能把前面几页的部分结果当成完整快照。
         """
         if not self.session:
             raise RuntimeError("未登录，请先调用 login()")
@@ -100,11 +103,16 @@ class HighlightMixin:
                 time.sleep(1)  # 翻页放慢一点，别把列表页当接口刷
             response = self.session.get(url, timeout=LOGIN_TIMEOUT)
             response.raise_for_status()
+            if not _is_my_threads_list_page(response.text):
+                path = _dump_threads_html(response.text)
+                log_warning("    ⚠ 「我的帖子」第 %d 页无法确认为帖子列表（页面已存: %s）",
+                            page, path or "落盘失败")
+                return None
             page_threads = _parse_my_threads(response.text)
             if not page_threads:
                 if page == 1:
                     path = _dump_threads_html(response.text)
-                    log_warning("    ⚠ 「我的帖子」没有解析出任何帖子（页面已存: %s）", path or "落盘失败")
+                    log_debug("    · 「我的帖子」列表为空（页面已存: %s）", path or "落盘失败")
                 break
             for item in page_threads:
                 if item.tid not in seen:
@@ -304,6 +312,9 @@ class HighlightMixin:
         except (requests.RequestException, RuntimeError) as e:
             log_warning("    ⚠ 拉取「我的帖子」失败（下轮重试，不算失败）: %s", e)
             return
+        if threads is None:
+            log_warning("    ⚠ 「我的帖子」页面无法确认为列表（下轮重试，不算失败）")
+            return
         if not threads:
             log_warning("    ⚠ 「我的帖子」里没有任何可用条目，无法补齐帖子 ID")
             return
@@ -314,24 +325,24 @@ class HighlightMixin:
         alive = [item for item in threads
                  if not item.recy
                  and not _forum_excluded(item.forum_name, item.forum_fid, exclude)]
-        by_title = {_normalize_title(item.title): item.tid for item in alive}
-        known = {rec.get("tid") for rec in records.values() if rec.get("tid")}
-        newest = max((item.tid for item in alive), default=0)
+        by_title: dict[str, set[int]] = {}
+        for item in alive:
+            by_title.setdefault(_normalize_title(item.title), set()).add(item.tid)
         resolved = 0
         for stem, rec in missing.items():
-            tid = by_title.get(_normalize_title(rec.get("title", "")))
+            candidates = by_title.get(_normalize_title(rec.get("title", "")), set())
+            if len(candidates) > 1:
+                log_warning("    ⚠ 「我的帖子」里同标题有 %d 个候选，不猜帖子 ID: %s",
+                            len(candidates), rec.get("title") or stem)
+                continue
+            tid = next(iter(candidates)) if candidates else None
             source = "标题匹配"
-            if not tid and len(missing) == 1 and newest and newest not in known:
-                # 只有「只差这一条、列表里也只有一个没被认领的新帖」时才猜；
-                # 多条待补时这么认领会把 A 的 tid 安到 B 头上
-                tid, source = newest, "列表新增兜底"
             if not tid:
                 continue
             rec["tid"] = tid
             rec["url"] = f"{self.base_url}/thread-{tid}-1-1.html"
             rec["tid_source"] = source
             rec["updated_at"] = _timestamp()
-            known.add(tid)
             resolved += 1
             log_info("    → 补齐帖子 ID: %s → tid=%s（%s）", stem, tid, source)
         if not resolved:
@@ -658,6 +669,9 @@ class HighlightMixin:
                  "no_color": 0, "recycled": 0, "excluded": 0, "site_bold": 0, "expired": 0,
                  "pruned": 0}
         threads = self.fetch_my_threads(pages=pages)
+        if threads is None:
+            log_warning("    ⚠ 「我的帖子」页面无法确认为列表，跳过历史登记")
+            return stats
         stats["threads"] = len(threads)
         if not threads:
             return stats
@@ -668,11 +682,13 @@ class HighlightMixin:
         colors = self.highlight.get("colors") or {}
         exclude = self.highlight.get("exclude_forums") or []
         # 颜色、加粗、发帖日期只有版块列表看得到：抓一次，登记和过期判断都用它
+        site_rows_available = True
         try:
             site_rows = {row.tid: row for row in self.fetch_forum_threads(pages=pages)}
         except requests.RequestException as e:
             log_warning("    ⚠ 读版块列表失败，历史登记的颜色/加粗回退到配置值: %s", e)
             site_rows = {}
+            site_rows_available = False
 
         for item in threads:
             stem = titles.get(_normalize_title(item.title))
@@ -680,7 +696,9 @@ class HighlightMixin:
                 continue
             stats["matched"] += 1
             site_row = site_rows.get(item.tid)
-            if self._stale_thread(site_row, _artifact_release_time(save_dir, stem)):
+            if site_rows_available and self._stale_thread(
+                site_row, _artifact_release_time(save_dir, stem)
+            ):
                 stats["expired"] += 1
                 log_debug("    → 跳过历史登记（已超过 %d 天）: %s",
                           self._max_age_days(), stem)
@@ -745,8 +763,10 @@ class HighlightMixin:
                          "（站点已加粗）" if site_row and site_row.bold else "",
                          item.forum_name or "版块未知")
 
-        if not dry_run:
+        if not dry_run and site_rows_available:
             stats["pruned"] += self._drop_stale_legacy(records, save_dir, site_rows)
+        elif not dry_run and not site_rows_available:
+            log_warning("    ⚠ 版块列表不可用，本轮跳过基于站点日期的过期清理")
         if (stats["recorded"] or stats["refreshed"] or stats["pruned"]) and not dry_run:
             self._save_records(records_path, records)
         for name, fid in sorted({(item.forum_name, item.forum_fid)

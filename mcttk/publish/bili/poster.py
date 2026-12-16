@@ -24,6 +24,8 @@ import random
 import re
 import socket
 import time
+from html import escape as html_escape
+from html import unescape as html_unescape
 from urllib.parse import urlsplit
 
 import requests
@@ -31,7 +33,7 @@ import urllib3
 
 from mcttk.core.log_setup import log_debug, log_info, log_warning
 from mcttk.core.utils import PROJECT_ROOT, http_verify
-from mcttk.publish.bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS
+from mcttk.publish.bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS, normalize_renderer
 from mcttk.publish.bili.wbi import image_keys, sign_params
 
 # config 里允许 verify_ssl=false（自签代理 / 杀软做 TLS 解密），与 mcttk/news/scraper.py 同口径：
@@ -138,7 +140,10 @@ DEFAULT_BILI_CONFIG = {
     "max_per_run": 3,
 }
 
-_IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc\s*=\s*)(["\'])(https?://[^"\']+)\2', re.IGNORECASE)
+_IMG_SRC_RE = re.compile(
+    r'(<img\b[^>]*?\bsrc\s*=\s*)(["\'])(https?://[^"\']+)\2([^>]*>)',
+    re.IGNORECASE,
+)
 _TAG_RE = re.compile(r"<[^>]+>")
 # 分区不可用时换一个候选分区重试；其它错误换分区也没用
 _CATEGORY_HINTS = ("分类", "分区", "-17")
@@ -146,6 +151,10 @@ _CATEGORY_HINTS = ("分类", "分区", "-17")
 
 class BiliError(RuntimeError):
     """B站接口返回业务错误或响应不可解析。message 里保留原始 code，便于对照文档排查。"""
+
+
+class BiliUnknownResult(BiliError):
+    """请求可能已到达服务端但结果无法确认（传输异常 / 5xx / 响应不可解析 / -504 / 缺关键 ID）。"""
 
 
 # ── 配置与凭据 ───────────────────────────────────────
@@ -431,14 +440,19 @@ def decode_json(resp, action: str) -> dict:
     """校验 HTTP 状态与 JSON 结构；412 单独给一句能操作的话。"""
     if resp.status_code == 412:
         raise BiliError(f"{action} 被风控拦截（HTTP 412），本次不重试")
+    if resp.status_code >= 500 or resp.status_code == 408:
+        # 服务端可能已经处理了请求（例如草稿已建好），只是响应失败
+        raise BiliUnknownResult(f"{action} 服务端错误: HTTP {resp.status_code}")
     if resp.status_code >= 400:
         raise BiliError(f"{action} 失败: HTTP {resp.status_code}")
     try:
         payload = resp.json()
     except ValueError as e:
-        raise BiliError(f"{action} 返回的不是 JSON: {resp.text[:120]!r}") from e
+        # 200 但响应体无法解析时，请求可能已经到达服务端并生效（例如草稿已建好）；
+        # 按结果不明处理，避免调用方当成普通失败自动重试
+        raise BiliUnknownResult(f"{action} 返回的不是 JSON: {resp.text[:120]!r}") from e
     if not isinstance(payload, dict):
-        raise BiliError(f"{action} 返回结构异常: {str(payload)[:120]}")
+        raise BiliUnknownResult(f"{action} 返回结构异常: {str(payload)[:120]}")
     return payload
 
 
@@ -450,6 +464,9 @@ def ensure_ok(payload: dict, action: str) -> dict:
     hint = ERROR_HINTS.get(code)
     message = payload.get("message") or payload.get("msg") or "未知错误"
     detail = f"code={code} {message}" + (f"（{hint}）" if hint else "")
+    if code == -504:
+        # 服务端处理超时可能已经建好草稿/稿件，不能按普通业务拒绝交给下一轮重投
+        raise BiliUnknownResult(f"{action} 失败: {detail}")
     raise BiliError(f"{action} 失败: {detail}")
 
 
@@ -537,7 +554,7 @@ class BilibiliPoster:
         self.mid = None
         self.uname = ""
         self.submit_mode = self.cfg.get("submit") if self.cfg.get("submit") in ("draft", "publish") else "draft"
-        self.renderer = self.cfg.get("renderer") if self.cfg.get("renderer") in ("html", "opus") else "html"
+        self.renderer = normalize_renderer(self.cfg.get("renderer"))
         # WBI 签名的两个键，由 check_login 从 nav.wbi_img 取；没取到时按需再拉一次
         self.wbi_keys: tuple[str, str] = ("", "")
 
@@ -682,7 +699,7 @@ class BilibiliPoster:
         for match in _IMG_SRC_RE.finditer(html):
             out.append(html[cursor:match.start()])
             cursor = match.end()
-            src = match.group(3)
+            src = html_unescape(match.group(3))
             if _is_bili_host(src):
                 out.append(match.group(0))
                 continue
@@ -697,7 +714,10 @@ class BilibiliPoster:
                 log_warning("[B站] 图片重托管失败，已从正文移除: %s（%s）", src[:80], e)
                 continue
             uploaded += 1
-            out.append(match.group(1) + match.group(2) + new_url + match.group(2))
+            escaped_url = html_escape(new_url, quote=True)
+            out.append(
+                match.group(1) + match.group(2) + escaped_url + match.group(2) + match.group(4)
+            )
             log_debug("[B站] 图片已重托管: %s → %s", src[:60], new_url[:60])
         out.append(html[cursor:])
         return "".join(out), uploaded, dropped
@@ -720,7 +740,7 @@ class BilibiliPoster:
             "pgc_id": "0",
             # 分区只由 category 决定；tid 是「卡片模板」id（编辑器 payload 里 tid = template.id），
             # 把分区 id 塞进 tid 会把草稿的 template_id 写成非法值
-            "tid": str(DEFAULT_TEMPLATE_ID),
+            "tid": str(self.cfg.get("template_id") or DEFAULT_TEMPLATE_ID),
             "category": str(category_id),
             "words": str(words),
         }
@@ -755,6 +775,8 @@ class BilibiliPoster:
             payload = self._article_payload(title, content, category_id, summary, cover_url)
             try:
                 data = self._post_form(DRAFT_URL, payload, "保存草稿")
+            except BiliUnknownResult:
+                raise
             except BiliError as e:
                 last_error = e
                 text = str(e)
@@ -762,11 +784,16 @@ class BilibiliPoster:
                     raise
                 log_warning("[B站] 分区 %s 不可用，尝试下一个: %s", category_id, e)
                 continue
-            aid = (data.get("data") or {}).get("aid")
-            if not aid:
-                raise BiliError("保存草稿成功但没有返回 aid")
+            raw_aid = (data.get("data") or {}).get("aid")
+            if not raw_aid:
+                raise BiliUnknownResult("保存草稿成功但没有返回 aid")
+            try:
+                aid = int(raw_aid)
+            except (TypeError, ValueError) as e:
+                # 请求已经成功、草稿已生成，只是响应字段不符合预期；结果仍不可确认
+                raise BiliUnknownResult(f"保存草稿成功但 aid 无法解析: {raw_aid!r}") from e
             log_info("[B站] ✓ 草稿已保存: aid=%s（分区 %s）", aid, category_id)
-            return {"aid": int(aid), "category_id": category_id, "payload": payload}
+            return {"aid": aid, "category_id": category_id, "payload": payload}
         raise last_error or BiliError("没有可用的投稿分区")
 
     def submit(self, draft: dict, title: str, content: str, summary: str = "",
@@ -832,7 +859,8 @@ class BilibiliPoster:
                 break
         return items
 
-    def find_recent_article(self, title: str, *, within_seconds: int = PUBLISH_VERIFY_WINDOW) -> dict | None:
+    def find_recent_article(self, title: str, *, within_seconds: int = PUBLISH_VERIFY_WINDOW,
+                            not_before: int | None = None) -> dict | None:
         """在创作中心稿件列表里找刚生成的同名稿件，返回 {id,state,state_desc,url}。
 
         按「标题 + 创建时间窗」匹配：出错时拿不到稿件号，只能靠这两样认。列表按发布时间
@@ -845,6 +873,7 @@ class BilibiliPoster:
             return None
         articles = self._fetch_article_page(1)
         now = int(time.time())
+        matches = []
         for article in articles:
             if str(article.get("title") or "").strip() != wanted:
                 continue
@@ -855,16 +884,22 @@ class BilibiliPoster:
                 continue
             if created > now + _CLOCK_SKEW_SECONDS or now - created > within_seconds:
                 continue
+            if not_before is not None and created < not_before - 5:
+                continue
             state = _to_int(article.get("state"))
-            return {
+            matches.append({
                 "id": _to_int(article.get("id")),
                 "state": state,
                 "state_desc": STATE_TEXT.get(state, "未知" if state is None else str(state)),
                 "url": _article_url(article),
-            }
-        return None
+            })
+        if len(matches) > 1:
+            log_warning("[B站] 回查发现 %d 个同名新稿件，无法确认是哪一篇: %s",
+                        len(matches), title)
+            return None
+        return matches[0] if matches else None
 
-    def _recover_publish(self, title: str) -> dict | None:
+    def _recover_publish(self, title: str, *, not_before: int | None = None) -> dict | None:
         """发布接口报错后回查：只有确实生成、且状态是「已发布 / 待审核」才算成功。
 
         创作中心的列表比发布接口慢一拍，所以查不到时间隔几秒再查，最多
@@ -874,7 +909,7 @@ class BilibiliPoster:
         """
         for attempt in range(1, PUBLISH_VERIFY_ATTEMPTS + 1):
             try:
-                found = self.find_recent_article(title)
+                found = self.find_recent_article(title, not_before=not_before)
             except BiliError as e:
                 log_warning("[B站] 回查稿件列表失败，按发布失败处理: %s", e)
                 return None
@@ -907,6 +942,7 @@ class BilibiliPoster:
         """存草稿（+ 按配置提交）。返回结构化结果，不抛业务错误，方便批量流程记账。"""
         result = {
             "ok": False,
+            "unknown": False,
             "title": title,
             "draft_aid": None,
             "cv_id": None,
@@ -927,7 +963,11 @@ class BilibiliPoster:
         except (BiliError, requests.RequestException) as e:
             # 草稿接口也可能超时：草稿或许已经建好，重投前先看一眼草稿箱
             result["error"] = str(e)
-            log_warning("[B站] 存草稿失败: %s", e)
+            if isinstance(e, (BiliUnknownResult, requests.RequestException)):
+                result["unknown"] = True
+                log_warning("[B站] 存草稿结果不明（草稿可能已创建，不自动重投）: %s", e)
+            else:
+                log_warning("[B站] 存草稿失败: %s", e)
             return result
 
         result["draft_aid"] = draft["aid"]
@@ -940,11 +980,12 @@ class BilibiliPoster:
             return result
 
         try:
+            submit_started = int(time.time())
             submitted = self.submit(draft, title, content, summary, cover_url)
         except (BiliError, requests.RequestException) as e:
             # 传输异常（读超时、连接被重置）与业务错误一样：请求可能已经到达服务端，
             # 稿件也许已经生成，必须回查一次再判失败，否则下次 --post-only 会重发一篇
-            recovered = self._recover_publish(title)
+            recovered = self._recover_publish(title, not_before=submit_started)
             if recovered:
                 self._apply_recovered(result, recovered, e, "提交投稿")
                 return result
@@ -952,6 +993,7 @@ class BilibiliPoster:
             result["error"] = str(e)
             log_warning("[B站] 提交投稿失败，草稿已保留: %s（%s）；"
                         "重投前先到创作中心核对，避免重复投稿", result["edit_url"], e)
+            result["unknown"] = True
             return result
 
         state = submitted["state"]
@@ -1007,6 +1049,7 @@ class BilibiliPoster:
         """投稿结果的统一外壳：两个模型共用同一套键，main.py 的记账逻辑不用分支。"""
         return {
             "ok": False,
+            "unknown": False,
             "title": title,
             "draft_aid": None,
             "cv_id": None,
@@ -1150,15 +1193,24 @@ class BilibiliPoster:
             payload = build_opus_draft_arg(**arg)
             try:
                 data = self._post_opus(DRAFT_OPUS_URL, {"arg": payload}, "保存段模型草稿")
+            except BiliUnknownResult:
+                raise
             except BiliError as e:
                 last_error = e
                 if not any(hint in str(e) for hint in _CATEGORY_HINTS):
                     raise
                 log_warning("[B站] 分区 %s 不可用，尝试下一个: %s", category_id, e)
                 continue
-            aid = int((data.get("data") or {}).get("article_id") or 0)
+            raw_aid = (data.get("data") or {}).get("article_id")
+            try:
+                aid = int(raw_aid) if raw_aid else 0
+            except (TypeError, ValueError) as e:
+                # 请求已经成功、草稿已生成，只是响应字段不符合预期；结果仍不可确认
+                raise BiliUnknownResult(
+                    f"保存段模型草稿成功但 article_id 无法解析: {raw_aid!r}"
+                ) from e
             if not aid:
-                raise BiliError("保存草稿成功但没有返回 article_id")
+                raise BiliUnknownResult("保存草稿成功但没有返回 article_id")
             log_info("[B站] ✓ 段模型草稿已保存: article_id=%s（分区 %s）", aid, category_id)
             return {"aid": aid, "category_id": category_id}
         raise last_error or BiliError("没有可用的投稿分区")
@@ -1213,7 +1265,11 @@ class BilibiliPoster:
         except (BiliError, requests.RequestException) as e:
             # 草稿接口也可能超时：草稿或许已经建好，重投前先看一眼草稿箱
             result["error"] = str(e)
-            log_warning("[B站] 存段模型草稿失败: %s", e)
+            if isinstance(e, (BiliUnknownResult, requests.RequestException)):
+                result["unknown"] = True
+                log_warning("[B站] 存段模型草稿结果不明（草稿可能已创建，不自动重投）: %s", e)
+            else:
+                log_warning("[B站] 存段模型草稿失败: %s", e)
             return result
 
         result["draft_aid"] = draft["aid"]
@@ -1228,10 +1284,11 @@ class BilibiliPoster:
             return result
 
         try:
+            publish_started = int(time.time())
             published = self.publish_opus(draft, title, paragraphs, cover_url=cover_url)
         except (BiliError, requests.RequestException) as e:
             # 与老接口同一条：传输异常也要回查（-504 / 读超时都可能已经建好并发布）
-            recovered = self._recover_publish(title)
+            recovered = self._recover_publish(title, not_before=publish_started)
             if recovered:
                 self._apply_recovered(result, recovered, e, "发布段模型稿件")
                 return result
@@ -1239,6 +1296,7 @@ class BilibiliPoster:
             result["error"] = str(e)
             log_warning("[B站] 发布失败，草稿可能已被发布消耗: %s（%s）；"
                         "重投前先到创作中心核对，避免重复投稿", result["edit_url"], e)
+            result["unknown"] = True
             return result
 
         result["ok"] = True

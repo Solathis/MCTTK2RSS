@@ -208,7 +208,7 @@ def has_pending(save_dir: str) -> bool:
 
 
 def _mutate_ledger(config: dict, mutate) -> bool:
-    """在队列锁内读-改-写账本；mutate 返回 False 表示无需写盘。"""
+    """在队列锁内读-改-写账本；mutate 返回 False 表示无需改动，按成功处理。"""
     save_dir = _save_dir(config)
     try:
         with _queue_lock(save_dir):
@@ -216,7 +216,7 @@ def _mutate_ledger(config: dict, mutate) -> bool:
             if ledger is None:
                 return False
             if not mutate(ledger):
-                return False
+                return True
             _save_ledger(save_dir, ledger)
             return True
     except OSError as exc:
@@ -225,7 +225,7 @@ def _mutate_ledger(config: dict, mutate) -> bool:
 
 
 def _record_ledger_platforms(config: dict, stem: str, platforms: list[str], reason: str,
-                             *, now: float | None = None) -> None:
+                             *, now: float | None = None) -> bool:
     timestamp = int(time.time() if now is None else now)
 
     def mutate(ledger: dict) -> bool:
@@ -244,7 +244,7 @@ def _record_ledger_platforms(config: dict, stem: str, platforms: list[str], reas
         ledger["stems"][stem] = record
         return True
 
-    _mutate_ledger(config, mutate)
+    return _mutate_ledger(config, mutate)
 
 
 def _ledger_delivered(ledger: dict | None, stem: str) -> bool:

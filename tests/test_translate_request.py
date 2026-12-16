@@ -89,6 +89,22 @@ def _install_responses(monkeypatch, responses):
 
 
 class TestResponseFormatFallback:
+    def test_request_exception_subclass_is_retried(self, monkeypatch):
+        calls = []
+
+        def fake_post(*args, **kwargs):
+            calls.append(1)
+            raise requests.exceptions.ChunkedEncodingError("connection broke")
+
+        monkeypatch.setattr(translator.requests, "post", fake_post)
+
+        result = translator.translate_text(
+            "hello", config=_cfg(), glossary={}, use_glossary=False,
+        )
+
+        assert result is None
+        assert len(calls) == 3
+
     def test_falls_back_to_json_object(self, monkeypatch):
         payloads = _install_responses(
             monkeypatch, [_bad_request(JSON_SCHEMA_400), _ok('{"translations": []}')]

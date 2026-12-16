@@ -81,6 +81,7 @@ def _make_poster(session, **overrides) -> MCBBSPoster:
     poster_obj = MCBBSPoster(config)
     poster_obj.session = session
     poster_obj.formhash = FORMHASH
+    poster_obj.fetch_my_threads = lambda pages=2: []
     return poster_obj
 
 

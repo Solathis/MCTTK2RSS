@@ -117,6 +117,21 @@ class TestPostedState:
         assert load_posted(path) == {"old"}
         assert [item.name for item in tmp_path.iterdir()] == [".posted.json"]
 
+    def test_corrupt_file_raises_with_path(self, tmp_path):
+        path = tmp_path / ".posted.json"
+        path.write_text("{", encoding="utf-8")
+
+        with pytest.raises(utils.PostedLoadError) as excinfo:
+            load_posted(str(path))
+        assert str(path) in str(excinfo.value)
+
+    def test_wrong_shape_raises(self, tmp_path):
+        path = tmp_path / ".posted.json"
+        path.write_text('{"news_a": true}', encoding="utf-8")
+
+        with pytest.raises(utils.PostedLoadError):
+            load_posted(str(path))
+
 
 class TestThreadRecords:
     """发帖之后的记录：读不到不能影响发布，写坏了不能留下半截文件。"""

@@ -144,7 +144,10 @@ def _list_html(*rows) -> str:
                       f"{forum}</a></td>" if forum else "")
         parts.append(f"<tbody><tr><th><a href=\"{href}\"{title_class}>{title}</a></th>"
                      f'<td class="num"><a href="{href}">3</a></td>{forum_cell}</tr></tbody>')
-    return "".join(parts)
+    return (
+        '<div class="tbmu"><a href="home.php?mod=space&amp;do=thread&amp;view=me">'
+        f'我的帖子</a></div><div id="ct">{"".join(parts)}</div>'
+    )
 
 
 class TestMyThreadsParser:
@@ -193,6 +196,65 @@ class TestMyThreadsParser:
 
     def test_unknown_markup_returns_empty(self):
         assert mcbbs_forum._parse_my_threads("<html><body>登录后查看</body></html>") == []
+
+
+class TestMyThreadsPageValidation:
+    @pytest.fixture(autouse=True)
+    def _tmp_debug_dir(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(mcbbs_forum, "_login_debug_dir", lambda: str(tmp_path))
+
+    def test_valid_empty_page_is_empty_list(self):
+        session = SweepSession(list_html=_list_html())
+
+        assert _make_poster(session).fetch_my_threads() == []
+
+    def test_login_or_risk_page_returns_none(self):
+        for html in (
+            "<html><body>登录后查看</body></html>",
+            '<div id="ct"><div id="messagetext">请先登录</div></div>',
+        ):
+            session = SweepSession(list_html=html)
+            assert _make_poster(session).fetch_my_threads() is None
+
+    def test_generic_skeleton_without_list_markers_returns_none(self):
+        for html in (
+            '<div id="pt"></div><div id="ct"></div>',
+            '<div id="ct"></div>'
+            '<a href="home.php?mod=space&amp;do=thread&amp;view=me">我的帖子</a>',
+        ):
+            session = SweepSession(list_html=html)
+            assert _make_poster(session).fetch_my_threads() is None
+
+    def test_later_page_unconfirmed_discards_partial_snapshot(self):
+        class PagedSession:
+            headers = {}
+
+            def get(self, url, **kwargs):
+                if "page=2" in url:
+                    return FakeResponse('<div id="ct">风控页</div>')
+                return FakeResponse(_list_html((6900, "旧帖子")))
+
+        assert _make_poster(PagedSession()).fetch_my_threads(pages=2) is None
+
+    def test_later_page_confirmed_empty_keeps_earlier_threads(self):
+        class PagedSession:
+            headers = {}
+
+            def get(self, url, **kwargs):
+                if "page=2" in url:
+                    return FakeResponse(_list_html())
+                return FakeResponse(_list_html((6900, "旧帖子")))
+
+        threads = _make_poster(PagedSession()).fetch_my_threads(pages=2)
+
+        assert [item.tid for item in threads] == [6900]
+
+    def test_invalid_page_is_not_treated_as_empty_snapshot(self):
+        class FakePoster:
+            def fetch_my_threads(self, pages=2):
+                return None
+
+        assert mcbbs_forum.find_thread_tids_by_title(FakePoster(), "标题") is None
 
 
 class TestThreadProbe:
@@ -425,7 +487,7 @@ class TestTidResolution:
         assert record["tid_source"] == "标题匹配"
         assert session.posts[0][1]["data"]["moderate[]"] == "6900"
 
-    def test_falls_back_to_newest_tid_when_title_changed(self, tmp_path, monkeypatch):
+    def test_does_not_guess_newest_tid_when_title_changed(self, tmp_path, monkeypatch):
         monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         html = _list_html((6901, "标题被版主改过"), (6700, "旧帖子"))
         session = SweepSession(list_html=html)
@@ -437,8 +499,22 @@ class TestTidResolution:
         _make_poster(session).process_pending_highlights(path)
 
         record = _read_records(path)["news_x"]
-        assert record["tid"] == 6901
-        assert record["tid_source"] == "列表新增兜底"
+        assert record["tid"] is None
+        assert record["attempts"] == 1
+
+    def test_duplicate_titles_are_not_claimed(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
+        html = _list_html((6901, "原始标题"), (6900, "原始标题"))
+        session = SweepSession(list_html=html)
+        path = _write_records(tmp_path, {
+            "news_x": _record(tid=None, url="", title="原始标题"),
+        })
+
+        _make_poster(session).process_pending_highlights(path)
+
+        record = _read_records(path)["news_x"]
+        assert record["tid"] is None
+        assert record["attempts"] == 1
 
     def test_missing_tid_counts_attempt_and_waits(self, tmp_path, monkeypatch):
         html = _list_html((6700, "旧帖子"))

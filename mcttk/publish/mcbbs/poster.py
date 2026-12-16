@@ -4,14 +4,23 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
+
+import requests
 
 from mcttk.core.log_setup import log_info, log_warning
 from mcttk.core.utils import find_image
 from mcttk.publish.mcbbs.config import LOGIN_TIMEOUT, _merge_highlight, load_poster_config
+from mcttk.publish.mcbbs.forum import find_new_thread_tid_by_title, find_thread_tids_by_title
 from mcttk.publish.mcbbs.highlight import HighlightMixin
-from mcttk.publish.mcbbs.identity import record_post_identity
+from mcttk.publish.mcbbs.identity import (
+    TID_SOURCE_LOOKUP,
+    clear_unknown_post_identity,
+    record_post_identity,
+    record_unknown_post_identity,
+)
 from mcttk.publish.mcbbs.login import LoginMixin, extract_formhash
-from mcttk.publish.mcbbs.models import PostResult
+from mcttk.publish.mcbbs.models import PostResult, PostResultUnknown
 from mcttk.publish.mcbbs.posting import (
     _CATEGORY_GROUP,
     _extract_tid,
@@ -36,6 +45,8 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         self.sortid_map = config.get("sortid_map", {})
         self.login_retry = dict(config.get("login_retry") or {})
         self.highlight = _merge_highlight(config.get("highlight"))
+        self.http_config = config.get("http") or {}
+        self.attach_json = bool(config.get("attach_json", True))
         self.session = None
         self.formhash = None
 
@@ -50,7 +61,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         referer = f"{self.base_url}/forum.php?mod=post&action=newthread&fid={self.forum_fid}"
         aid = ""
         for attempt in range(1, 4):
-            r = self.session.get(referer)
+            r = self.session.get(referer, timeout=LOGIN_TIMEOUT)
             r.raise_for_status()
             hash_m = re.search(r'"hash"\s*:\s*"([a-f0-9]+)"', r.text)
             uid_m = re.search(r'"uid"\s*:\s*"(\d+)"', r.text)
@@ -133,7 +144,8 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         return aid
 
     def post_thread(self, title: str, message: str,
-                    attachment_ids: list = None, sortid: int = None) -> PostResult:
+                    attachment_ids: list = None, sortid: int = None,
+                    before_submit: Callable[[set[int] | None], None] | None = None) -> PostResult:
         """发帖，返回 PostResult（帖子地址、帖子 ID、是否需审核）"""
         if not self.session:
             raise RuntimeError("未登录，请先调用 login()")
@@ -144,7 +156,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         newthread_url = (
             f"{self.base_url}/forum.php?mod=post&action=newthread&fid={self.forum_fid}"
         )
-        r = self.session.get(newthread_url)
+        r = self.session.get(newthread_url, timeout=LOGIN_TIMEOUT)
         r.raise_for_status()
 
         if "绑定手机号" in r.text:
@@ -174,14 +186,56 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
             for aid in attachment_ids:
                 data[f"attachnew[{aid}][description]"] = ""
 
+        # 提交前先记下同标题旧帖：结果不明时只能认快照之外的新帖，不能把旧帖当成本次结果
+        existing_tids = find_thread_tids_by_title(self, title, forum_fid=self.forum_fid)
+        if existing_tids is None:
+            log_warning("    ⚠ 无法读取「我的帖子」快照，发帖结果不明时不会自动认领")
+        # 调用方在真正 POST 前落盘「可能已发出」的意图；保存失败必须阻止提交
+        if before_submit is not None:
+            before_submit(existing_tids)
         self.session.headers.update({"Referer": newthread_url})
         try:
-            r = self.session.post(post_url, data=data, allow_redirects=False)
+            r = self.session.post(
+                post_url, data=data, allow_redirects=False, timeout=LOGIN_TIMEOUT,
+            )
+        except requests.RequestException as e:
+            # 读超时/连接重置时帖子可能已经创建，先按标题回查，查不到也不能自动重发。
+            resolved = self._lookup_post_after_unknown(title, existing_tids)
+            if resolved:
+                return resolved
+            raise PostResultUnknown(f"发帖结果不明: {e}", existing_tids=existing_tids) from e
         finally:
             self.session.headers.pop("Referer", None)
+        if r.status_code >= 500 or r.status_code == 408:
+            # 服务端可能已插入帖子后才返回异常；与传输异常一样按结果不明处理。
+            resolved = self._lookup_post_after_unknown(title, existing_tids)
+            if resolved:
+                return resolved
+            raise PostResultUnknown(
+                f"发帖结果不明: HTTP {r.status_code}", existing_tids=existing_tids,
+            )
         r.raise_for_status()
 
-        return self._parse_post_response(r)
+        try:
+            return self._parse_post_response(r)
+        except PostResultUnknown as e:
+            resolved = self._lookup_post_after_unknown(title, existing_tids)
+            if resolved:
+                return resolved
+            raise PostResultUnknown(
+                f"发帖结果不明: {getattr(r, 'url', '')}", existing_tids=existing_tids,
+            ) from e
+
+    def _lookup_post_after_unknown(
+        self, title: str, existing_tids: set[int] | None,
+    ) -> PostResult | None:
+        """结果不明时只认提交前快照之外、精确同标题的唯一新帖，拒绝列表兜底猜测。"""
+        tid = find_new_thread_tid_by_title(self, title, existing_tids, forum_fid=self.forum_fid)
+        if not tid:
+            return None
+        url = f"{self.base_url}/thread-{tid}-1-1.html"
+        log_info("    ✓ 发帖结果不明，已在「我的帖子」中按标题确认: %s", url)
+        return PostResult(url, tid, False, TID_SOURCE_LOOKUP)
 
     def _parse_post_response(self, response) -> PostResult:
         """解析发帖响应：帖子 URL、帖子 ID，以及是否进了审核。"""
@@ -206,7 +260,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         if err:
             raise RuntimeError(f"发帖失败: {re.sub(r'<[^>]+>', '', err.group(1)).strip()[:200]}")
 
-        raise RuntimeError(f"发帖结果不明: {getattr(response, 'url', '')}")
+        raise PostResultUnknown(f"发帖结果不明: {getattr(response, 'url', '')}")
 
     def _ensure_formhash(self) -> str:
         """取一个可用的 formhash：登录后首页会下发，换会话或久未动手时得重取。"""
@@ -254,7 +308,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
                     log_warning(f"    ⚠ 图片上传失败，继续无图发帖: {e}")
 
         # 上传 JSON 附件并追加到正文末尾
-        if attach_json and os.path.exists(json_path):
+        if attach_json and self.attach_json and os.path.exists(json_path):
             try:
                 json_aid = self.upload_file(json_path, mime_type="text/plain")  # Discuz 不接受 application/json
                 message += f"\n\n[attach]{json_aid}[/attach]"
@@ -272,11 +326,39 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         else:
             log_warning(f"    ⚠ 警告: 未找到分类 {module_type} 的 sortid 配置")
 
-        result = self.post_thread(title, message,
-                                  attachment_ids=attachment_ids, sortid=sortid)
+        try:
+            intent_saved = False
+
+            def _persist_intent(existing_tids: set[int] | None) -> None:
+                nonlocal intent_saved
+                if not record_unknown_post_identity(
+                    news_dir, stem, title=title, base_url=self.base_url,
+                    error="发帖请求已发出，结果尚未确认", existing_tids=existing_tids,
+                    username=self.username, forum_fid=self.forum_fid,
+                ):
+                    raise RuntimeError("无法持久化发帖意图，已取消提交")
+                intent_saved = True
+
+            result = self.post_thread(title, message,
+                                      attachment_ids=attachment_ids, sortid=sortid,
+                                      before_submit=_persist_intent)
+        except PostResultUnknown as e:
+            # 预置记录已在 POST 前落盘；这里补上错误详情，写失败也仍有预置记录拦截重发
+            record_unknown_post_identity(
+                news_dir, stem, title=title, base_url=self.base_url, error=str(e),
+                existing_tids=getattr(e, "existing_tids", None),
+                username=self.username, forum_fid=self.forum_fid,
+            )
+            raise
+        except (requests.HTTPError, RuntimeError):
+            # 明确拒绝（4xx / 站点错误页）确定没有建帖：清掉本次预置记录，允许后续正常重试
+            if intent_saved:
+                clear_unknown_post_identity(news_dir, stem)
+            raise
         # 通知所需的帖子身份与高亮开关无关，必须在补高亮登记之前独立落盘
         record_post_identity(
             news_dir, stem, title=title, base_url=self.base_url, result=result,
+            tid_source=result.tid_source,
         )
         self._register_highlight(stem, news_dir, result, module_type, title)
         return result.url

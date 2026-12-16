@@ -1,9 +1,11 @@
 """mcttk/news/scraper.py — Minecraft 官方 API、版本清单与文章页面解析。"""
 
+import contextlib
 import hashlib
 import json
 import os
 import re
+import tempfile
 import time
 from datetime import datetime
 from urllib.parse import urljoin
@@ -21,9 +23,10 @@ from mcttk.core.log_setup import (
     log_info,
     log_warning,
 )
-from mcttk.core.utils import classify_article_type, http_verify
+from mcttk.core.utils import classify_article_type, http_verify, save_json_atomic
 from mcttk.news.parser import extract_blocks_in_order
 from mcttk.news.translator import (
+    all_translatable_blocks_failed,
     blocks_to_plaintext,
     summarize_translated,
     translate_blocks,
@@ -289,7 +292,15 @@ def parse_article_page(article_url, config=None):
             text = re.sub(r"\s+", " ", text or "").strip()
             if not text:
                 return None
-            return hashlib.sha1(text.encode("utf-8")).hexdigest()  # noqa: S324
+            # 文字相同但链接/图片目标不同的容器不是重复内容，签名必须带上 URL。
+            links = []
+            for node in tag.find_all(True):
+                for attr in ("href", "src", "data-src"):
+                    value = str(node.get(attr) or "").strip()
+                    if value:
+                        links.append(f"{node.name}:{attr}={value}")
+            payload = "\n".join([text, *links])
+            return hashlib.sha1(payload.encode("utf-8")).hexdigest()  # noqa: S324
 
         candidates = []
         intro = soup.find("div", class_="article-text")
@@ -405,6 +416,11 @@ def parse_article_page(article_url, config=None):
 
         deduplicated = final_blocks
 
+        if not (title or "").strip() or not deduplicated:
+            log_error("[解析] 页面缺少标题或正文内容，按解析失败处理: %s（标题=%r，正文块=%d）",
+                      article_url, title, len(deduplicated))
+            return None
+
         for i, block in enumerate(deduplicated):
             block["id"] = f"b{i+1:04d}"
 
@@ -438,6 +454,8 @@ def download_header_image(image_url, save_path, config=None):
     max_retries = int(cfg.get("retry", {}).get("download", {}).get("max_retries", 3))
     download_started = time.monotonic()
     for attempt in range(max_retries + 1):
+        response = None
+        tmp_path = None
         try:
             if attempt > 0:
                 log_warning("[下载] 头图第 %d/%d 次重试...", attempt, max_retries)
@@ -448,10 +466,15 @@ def download_header_image(image_url, save_path, config=None):
                 proxies=proxies, stream=True
             )
             response.raise_for_status()
-            with open(save_path, "wb") as f:
+            directory = os.path.dirname(os.path.abspath(save_path))
+            os.makedirs(directory, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(prefix=".header-", suffix=".tmp", dir=directory)
+            with os.fdopen(fd, "wb") as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     if chunk:
                         f.write(chunk)
+            os.replace(tmp_path, save_path)
+            tmp_path = None
             log_info("[下载] 头图已保存: %s（%s，用时 %s）",
                      save_path, human_size(os.path.getsize(save_path)), elapsed_since(download_started))
             return True
@@ -460,6 +483,14 @@ def download_header_image(image_url, save_path, config=None):
                         attempt + 1, max_retries + 1, e)
             if attempt < max_retries:
                 time.sleep(attempt * 2 + 2)
+        finally:
+            if response is not None:
+                close = getattr(response, "close", None)
+                if callable(close):
+                    close()
+            if tmp_path:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp_path)
     log_error("[下载] 头图下载放弃（共尝试 %d 次）: %s", max_retries + 1, image_url)
     return False
 
@@ -504,17 +535,21 @@ def save_article_json(data: dict, save_dir: str = None, config=None) -> str:
     except (ValueError, AttributeError):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    # 清理非法字符
-    safe_title = title.replace(' ', '_')
-    for char in ['\\', '/', ':', '*', '?', '"', '<', '>', '|']:
-        safe_title = safe_title.replace(char, '_')
-    safe_title = re.sub(r'_+', '_', safe_title).strip('_')
-    timestamp = re.sub(r'_+', '_', timestamp).strip('_')
+    # 清理非法字符并限制长度：release_date 来自外部页面，必须和标题一样净化，
+    # 否则 `/`、`\`、`..` 可以逃出输出目录；超长中文标题也会超过文件系统 255 字节限制。
+    safe_title = _sanitize_filename_part(title, max_bytes=180)
+    timestamp = _sanitize_filename_part(timestamp, max_bytes=40)
 
     file_path = os.path.join(save_dir, f"news_{safe_title}_{timestamp}.json")
+    root = os.path.realpath(save_dir)
+    if os.path.commonpath([root, os.path.realpath(file_path)]) != root:
+        log_error("[保存] 生成的文件路径逃出输出目录，拒绝写入: %s", file_path)
+        return None
 
-    # 避免文件冲突：如果已存在同名文件，加序号
-    if os.path.exists(file_path):
+    # 避免文件冲突：已经存在的同名文件如果是同一篇文章（URL 相同），说明上次处理
+    # 在转换/写状态前失败，重试应复用同一个 stem，而不是再生成 _2 导致双发；
+    # 只有不同文章才加序号。
+    if os.path.exists(file_path) and not _same_article_url(file_path, data.get("url")):
         base, ext = os.path.splitext(file_path)
         counter = 2
         while os.path.exists(f"{base}_{counter}{ext}"):
@@ -522,8 +557,7 @@ def save_article_json(data: dict, save_dir: str = None, config=None) -> str:
         file_path = f"{base}_{counter}{ext}"
 
     try:
-        with open(file_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        save_json_atomic(file_path, data, ".article-json-")
         log_info("[保存] JSON 已写入: %s（%s，%d 块）",
                  file_path, human_size(os.path.getsize(file_path)), len(data.get("blocks") or []))
     except OSError as e:
@@ -531,6 +565,30 @@ def save_article_json(data: dict, save_dir: str = None, config=None) -> str:
         return None
 
     return file_path
+
+
+def _same_article_url(file_path: str, url) -> bool:
+    """已存在的 JSON 是否是同一篇（同一来源 URL）；读不出来按「不是」处理。"""
+    wanted = str(url or "").strip()
+    if not wanted:
+        return False
+    try:
+        with open(file_path, encoding="utf-8") as f:
+            existing = json.load(f)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return False
+    return isinstance(existing, dict) and str(existing.get("url") or "").strip() == wanted
+
+
+def _sanitize_filename_part(text, *, max_bytes: int) -> str:
+    """去掉路径分隔符/控制字符，并按 UTF-8 字节数截断文件名片段。"""
+    value = str(text or "").replace(" ", "_")
+    value = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "_", value)
+    value = re.sub(r"_+", "_", value).strip("_")
+    encoded = value.encode("utf-8")
+    if len(encoded) > max_bytes:
+        value = encoded[:max_bytes].decode("utf-8", errors="ignore").rstrip("_")
+    return value
 
 
 # ── 高级处理 ─────────────────────────────────────────
@@ -571,8 +629,15 @@ def process_article(news_item: dict, config=None) -> dict:
         log_warning("[翻译] 标题翻译失败，将使用原文: %s", title_to_translate)
 
     # 翻译内容
-    blocks = article_data.get("blocks", [])
+    blocks = article_data.get("blocks") or []
+    if not blocks:
+        log_error("[处理] 文章没有正文内容，跳过: %s", news_item.get('url', ''))
+        return None
     translate_blocks(blocks, config=cfg)
+    if all_translatable_blocks_failed(blocks):
+        log_error("[处理] 正文全部翻译失败，保留原文但本次不保存，等待重试: %s",
+                  news_item.get('url', ''))
+        return None
     summary = summarize_translated(blocks, title=translated_title, config=cfg)
 
     source_content = blocks_to_plaintext(blocks, field="source_text")
@@ -593,5 +658,5 @@ def process_article(news_item: dict, config=None) -> dict:
         "blocks": blocks,
         "content": source_content,
         "translated_content": translated_content,
-        "source": "minecraft_api"
+        "source": news_item.get("_source") or "minecraft_api"
     }

@@ -11,6 +11,8 @@ import mcttk.news.translator as translator
 from mcttk.news.translator import (
     _clean_translation_value,
     _extract_translation_items,
+    _item_translate_idx,
+    _parse_batch_translation,
     _parse_json_response,
     translate_blocks,
 )
@@ -106,6 +108,23 @@ class TestExtractTranslationItems:
         assert _extract_translation_items(None) == []
 
 
+class TestItemTranslateIdx:
+    def test_invalid_unicode_digit_is_rejected_without_losing_batch(self):
+        assert _item_translate_idx({"id": "t²"}) == -1
+        batch = [{"id": "t0000", "text": "Hello"}]
+        response = json.dumps(
+            {
+                "translations": [
+                    {"id": "t0000", "translated_text": "你好"},
+                    {"id": "t²", "translated_text": "不该被采用"},
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+        assert _parse_batch_translation(response, batch) == {0: "你好"}
+
+
 # ── translate_blocks 端到端解析 ───────────────────────
 
 class TestTranslateBlocksParsing:
@@ -191,3 +210,47 @@ class TestTranslateBlocksParsing:
         blocks, _ = self._run(monkeypatch, "你好\n世界", n_texts=2)
         assert blocks[0]["translated_text"] == "你好"
         assert blocks[1]["translated_text"] == "世界"
+
+    def test_bad_concurrency_config_falls_back(self, monkeypatch):
+        monkeypatch.setattr(
+            translator, "translate_text",
+            lambda *a, **k: json.dumps(
+                {"translations": [{"id": "t0000", "translated_text": "好"}]},
+                ensure_ascii=False,
+            ),
+        )
+        config = _cfg()
+        config["concurrency"] = {
+            "translation_workers": "oops",
+            "batch_max_chars": "oops",
+            "batch_max_items": "oops",
+        }
+
+        blocks = translate_blocks(_blocks("hi"), config=config, glossary={})
+
+        assert blocks[0]["translated_text"] == "好"
+
+
+class TestTranslateBlocksBatchIsolation:
+    def test_serial_batch_exception_keeps_other_batches(self, monkeypatch):
+        """单线程默认路径下，一个批次抛异常不能丢掉另一批已完成的译文。"""
+        calls = []
+
+        def fake_translate(text, **kwargs):
+            calls.append(text)
+            if len(calls) == 1:
+                return json.dumps(
+                    {"translations": [{"id": "t0000", "translated_text": "你好"}]},
+                    ensure_ascii=False,
+                )
+            raise TypeError("'NoneType' object is not subscriptable")
+
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
+        config = _cfg()
+        config["concurrency"]["batch_max_items"] = 1
+
+        blocks = translate_blocks(_blocks("Hello", "World"), config=config, glossary={})
+
+        assert len(calls) == 2
+        assert blocks[0]["translated_text"] == "你好"
+        assert not blocks[1].get("translated_text")

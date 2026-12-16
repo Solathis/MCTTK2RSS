@@ -104,17 +104,30 @@ def build_poster_config(full_config: dict | None) -> dict:
         "sortid_map": {},
         "login_retry": dict(DEFAULT_LOGIN_RETRY),
         "highlight": deepcopy(DEFAULT_HIGHLIGHT),
+        "attach_json": True,
     }
     if isinstance(full_config, dict):
         mcbbs = full_config.get("mcbbs") or {}
         if isinstance(mcbbs, dict):
             for key in cfg:
-                if key in mcbbs and mcbbs[key]:
-                    cfg[key] = mcbbs[key]
+                if key not in mcbbs:
+                    continue
+                value = mcbbs[key]
+                if value is None:
+                    continue
+                if key == "base_url" and not (isinstance(value, str) and value.strip()):
+                    continue
+                if key == "forum_fid" and (
+                    isinstance(value, bool) or not isinstance(value, int)
+                ):
+                    continue
+                cfg[key] = value
             # highlight 是带默认值的嵌套段，整体覆盖会把默认色板冲掉，单独合并
             cfg["highlight"] = _merge_highlight(mcbbs.get("highlight"))
         cfg["notify"] = full_config.get("notify") or {}
         cfg["output"] = full_config.get("output") or {}
+        http_cfg = full_config.get("http")
+        cfg["http"] = http_cfg if isinstance(http_cfg, dict) else {}
         # 登录重试参数在顶层 retry 段（与 retry.translation / retry.download 并列）
         login_retry = (full_config.get("retry") or {}).get("login") or {}
         for key in DEFAULT_LOGIN_RETRY:

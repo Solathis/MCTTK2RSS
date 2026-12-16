@@ -5,17 +5,12 @@ from pathlib import Path
 import pytest
 
 CONFIG_DIR = Path(__file__).parent.parent / "config"
-CONFIG_PATH = CONFIG_DIR / "config.json"
 SAMPLE_PATH = CONFIG_DIR / "config.sample.json"
 
 
 def _active_config_path() -> Path:
-    """本地开发校验 config.json；CI / 新克隆没有本地配置时校验模板。
-
-    config.json 已改为不入库（.gitignore 忽略），仓库只保留 config.sample.json，
-    因此这里必须能退回到模板，否则 CI 会因为缺少文件整片失败。
-    """
-    return CONFIG_PATH if CONFIG_PATH.exists() else SAMPLE_PATH
+    """结构断言固定验证入库模板，不能被本机 config.json 改变验证对象。"""
+    return SAMPLE_PATH
 
 
 @pytest.fixture(scope="module")
@@ -34,7 +29,11 @@ class TestConfigStructure:
         assert isinstance(data, dict)
 
     def test_required_top_level_keys(self, config):
-        required = ["openai_compat", "prompts", "minecraft_api", "http", "output", "retry", "concurrency"]
+        required = [
+            "openai_compat", "prompts", "minecraft_api", "http", "output", "retry",
+            "concurrency", "news_types", "feedback_site", "mcbbs", "bilibili",
+            "notify", "summary", "version_manifest", "glossary",
+        ]
         for key in required:
             assert key in config, f"缺少顶级键: {key}"
 
@@ -109,6 +108,9 @@ class TestConfigStructure:
         assert retry["login"]["wait_seconds"] >= 0
         assert "backfill_unposted" in retry, "模板必须保留 retry.backfill_unposted（未发布文章补发）"
         assert isinstance(retry["backfill_unposted"], bool)
+        assert "bili_publish_max_attempts" in retry
+        assert isinstance(retry["bili_publish_max_attempts"], int)
+        assert retry["bili_publish_max_attempts"] >= 1
 
     def test_concurrency_structure(self, config):
         c = config["concurrency"]
@@ -135,8 +137,7 @@ class TestConfigStructure:
         assert s.get("min_chars", 0) < s["max_chars"], "summary 的下限必须小于上限"
 
     def test_news_types_structure(self, config):
-        if "news_types" not in config:
-            return
+        assert "news_types" in config
         nt = config["news_types"]
         expected_types = ["java_release", "java_snapshot", "java_prerelease", "java_rc",
                           "bedrock_release", "bedrock_beta"]
@@ -145,8 +146,7 @@ class TestConfigStructure:
             assert isinstance(nt[t], bool)
 
     def test_mcbbs_structure(self, config):
-        if "mcbbs" not in config:
-            return
+        assert "mcbbs" in config
         mcbbs = config["mcbbs"]
         for key in ["enabled", "base_url", "forum_fid"]:
             assert key in mcbbs, f"mcbbs 缺少键: {key}"
@@ -259,8 +259,7 @@ class TestConfigStructure:
             assert isinstance(notify_cfg["pending_max_age_hours"], int) and notify_cfg["pending_max_age_hours"] > 0
 
     def test_feedback_site_structure(self, config):
-        if "feedback_site" not in config:
-            return
+        assert "feedback_site" in config
         fb = config["feedback_site"]
         assert "enabled" in fb
         assert isinstance(fb["enabled"], bool)
@@ -293,6 +292,14 @@ class TestSampleConfig:
         assert "summarize_system" in data["prompts"], "config.sample.json 必须包含摘要提示词"
         assert "notify" in data, "config.sample.json 必须包含 notify 段"
         assert data["notify"] == DEFAULT_CONFIG["notify"], "模板与 DEFAULT_CONFIG 的 notify 默认值必须一致"
+
+    def test_sample_values_match_default_config(self):
+        """模板与代码默认值逐项一致（模板可多一个 _comment 说明字段）。"""
+        from mcttk.core.config import DEFAULT_CONFIG
+
+        data = json.loads(SAMPLE_PATH.read_text(encoding="utf-8"))
+        data.pop("_comment", None)
+        assert data == DEFAULT_CONFIG
 
     def test_sample_ships_with_tls_verification_on(self):
         """模板默认开着校验：关掉它等于把带 API key 的请求暴露给中间人。"""

@@ -21,8 +21,25 @@ import time
 from mcttk.core.log_setup import log_error, log_info, log_section, log_warning, setup_logging
 from mcttk.core.utils import PROJECT_ROOT
 
-INTERVAL = max(int(os.environ.get("MCTTK_INTERVAL") or 3600), 10)
-RUN_TIMEOUT = max(int(os.environ.get("MCTTK_RUN_TIMEOUT") or 3600), 60)
+
+def _env_int(name: str, default: int, minimum: int) -> int:
+    """读取整数环境变量；非法值回退默认并告警，避免 import 阶段直接崩。"""
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        log_warning("[调度] 环境变量 %s 不是整数（%r），按默认 %d 处理", name, raw, default)
+        return default
+    if value < minimum:
+        log_warning("[调度] 环境变量 %s 小于下限（%r < %d），按下限处理", name, raw, minimum)
+        return minimum
+    return value
+
+
+INTERVAL = _env_int("MCTTK_INTERVAL", 3600, 10)
+RUN_TIMEOUT = _env_int("MCTTK_RUN_TIMEOUT", 3600, 60)
 SCRIPT_DIR = PROJECT_ROOT
 
 

@@ -6,8 +6,19 @@ import pytest
 import requests
 
 import mcttk.publish.mcbbs.login as mcbbs_login
-from mcttk.publish.mcbbs.config import DEFAULT_LOGIN_RETRY, LOGIN_TIMEOUT, load_poster_config
-from mcttk.publish.mcbbs.login import LoginRejected, LoginRetryable, _login_with_captcha, _scrub_login_html
+from mcttk.publish.mcbbs.config import (
+    DEFAULT_LOGIN_RETRY,
+    LOGIN_TIMEOUT,
+    build_poster_config,
+    load_poster_config,
+)
+from mcttk.publish.mcbbs.login import (
+    LoginRejected,
+    LoginRetryable,
+    _login_with_captcha,
+    _scrub_login_html,
+    _verify_login,
+)
 from mcttk.publish.mcbbs.poster import MCBBSPoster
 
 BASE = "https://www.mcbbs.co"
@@ -110,7 +121,7 @@ class TestLoginRetry:
                 ("GET", "forum.php", FakeResponse(_forum_page())),
             ]),
         ]
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: sessions.pop(0))
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: sessions.pop(0))
 
         p = _make_poster(max_attempts=2)
         assert p.login() is True
@@ -121,7 +132,7 @@ class TestLoginRetry:
             ScriptedSession([("GET", "action=login", FakeResponse("<html>请稍后访问</html>"))]),
             ScriptedSession([("GET", "action=login", FakeResponse("<html>请稍后访问</html>"))]),
         ]
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: sessions.pop(0))
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: sessions.pop(0))
 
         p = _make_poster(max_attempts=2)
         with pytest.raises(LoginRetryable, match="formhash"):
@@ -133,7 +144,7 @@ class TestLoginRetry:
             ("GET", "action=login", FakeResponse(_login_page())),
             ("POST", "loginsubmit=yes", FakeResponse('<div id="messagetext">密码错误</div>')),
         ])
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: session)
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: session)
 
         p = _make_poster(max_attempts=3)
         with pytest.raises(LoginRejected, match="密码错误"):
@@ -153,7 +164,7 @@ class TestLoginRetry:
                 ("GET", "forum.php", FakeResponse(_forum_page())),
             ]),
         ]
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: sessions.pop(0))
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: sessions.pop(0))
 
         assert _make_poster(max_attempts=2).login() is True
         assert sessions == []
@@ -164,15 +175,80 @@ class TestLoginRetry:
             ("POST", "loginsubmit=yes", FakeResponse("欢迎您回来")),
             ("GET", "forum.php", FakeResponse(_forum_page())),
         ])
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: session)
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: session)
 
         assert _make_poster().login() is True
         assert session.calls
         assert all(kwargs.get("timeout") == LOGIN_TIMEOUT for _, _, kwargs in session.calls)
 
+    def test_verify_login_missing_formhash_is_retryable(self):
+        session = ScriptedSession([
+            ("GET", "forum.php", FakeResponse(
+                "<script>discuz_uid = '42';</script><html>没有 formhash</html>"
+            )),
+        ])
+
+        with pytest.raises(LoginRetryable, match="formhash"):
+            _verify_login(session, BASE)
+
+
+class TestHttpConfig:
+    def test_session_inherits_proxy_verify_and_user_agent(self):
+        session = mcbbs_login._make_session({
+            "proxies": {"http": "", "https": "http://proxy.example:8080"},
+            "ca_bundle": "C:/certs/corp-ca.pem",
+            "user_agent": "MCTTK test agent",
+        })
+
+        assert session.proxies["https"] == "http://proxy.example:8080"
+        assert session.verify == "C:/certs/corp-ca.pem"
+        assert session.headers["User-Agent"] == "MCTTK test agent"
+
+    def test_scrape_verify_ssl_false_does_not_disable_forum_verification(self):
+        session = mcbbs_login._make_session({"verify_ssl": False})
+
+        assert session.verify is True
+
+    def test_ca_bundle_still_overrides_disabled_scrape_verification(self):
+        session = mcbbs_login._make_session({
+            "verify_ssl": False, "ca_bundle": "C:/certs/corp-ca.pem",
+        })
+
+        assert session.verify == "C:/certs/corp-ca.pem"
+
+    def test_load_poster_config_passes_http_section(self, tmp_path):
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps({
+            "mcbbs": {"username": "user", "password": "secret"},
+            "http": {"proxies": {"https": "http://proxy.example:8080"}, "verify_ssl": False},
+        }), encoding="utf-8")
+
+        cfg = load_poster_config(str(path))
+
+        assert cfg["http"]["proxies"]["https"] == "http://proxy.example:8080"
+        assert MCBBSPoster(cfg).http_config["verify_ssl"] is False
+
+    def test_attach_json_false_is_preserved(self, tmp_path):
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps({
+            "mcbbs": {"attach_json": False},
+            "retry": {"login": {}},
+        }), encoding="utf-8")
+
+        assert load_poster_config(str(path))["attach_json"] is False
+
+    def test_zero_forum_fid_and_false_attach_json_not_dropped(self):
+        cfg = build_poster_config({
+            "mcbbs": {"forum_fid": 0, "attach_json": False, "base_url": ""},
+        })
+
+        assert cfg["forum_fid"] == 0
+        assert cfg["attach_json"] is False
+        assert cfg["base_url"] == "https://www.mcbbs.co"
+
 
 class TestCaptchaLogin:
-    def test_uses_hash_from_failed_login_response(self, monkeypatch):
+    def test_uses_hash_from_failed_login_response(self, monkeypatch, _isolated_login_env):
         monkeypatch.setattr(mcbbs_login, "_init_ocr", lambda: FakeOcr())
         failed = FakeResponse(_captcha_form())
         session = ScriptedSession([
@@ -191,6 +267,13 @@ class TestCaptchaLogin:
                       if method == "GET" and "mod=seccode" in url]
         assert image_urls and f"idhash={CAPTCHA_IDHASH}" in image_urls[0]
         assert all(kwargs.get("timeout") == LOGIN_TIMEOUT for _, _, kwargs in session.calls)
+        assert not list(_isolated_login_env.glob("captcha*.png")), "验证码图片用完必须清理"
+
+    def test_ocr_answer_is_not_logged(self, capsys):
+        answer = mcbbs_login._ocr_recognize(FakeOcr(), b"\x89PNG" + b"0" * 100)
+
+        assert answer == "AB12"
+        assert "AB12" not in capsys.readouterr().out
 
     def test_captcha_rejection_is_not_retried(self, monkeypatch):
         monkeypatch.setattr(mcbbs_login, "_init_ocr", lambda: FakeOcr())
@@ -202,7 +285,7 @@ class TestCaptchaLogin:
         ])
         clients = []
 
-        def make_session():
+        def make_session(*_a, **_k):
             clients.append(session)
             return session
 
@@ -226,7 +309,7 @@ class TestCaptchaLogin:
         dumps = list(_isolated_login_env.glob("mcbbs_login_*.html"))
         assert dumps, "取不到验证码 hash 时必须把页面落盘，否则没法排查站点改版"
         dumped = dumps[0].read_text(encoding="utf-8")
-        assert FORMHASH in dumped, "落盘的是页面本身，不能只剩打码标记"
+        assert FORMHASH not in dumped, "formhash 也是登录令牌，落盘前必须抹掉"
         assert "***" in dumped, "落盘前必须抹掉 auth 令牌"
         assert LONG_AUTH not in dumped
 
@@ -243,6 +326,46 @@ class TestEvidenceRedaction:
         assert "abc-DEF_123" not in scrubbed
         assert "bbb-ccc_ddd" not in scrubbed
         assert scrubbed.count("auth=***") == 2
+
+    def test_scrubs_formhash_and_loginhash(self):
+        html = (
+            '<input type="hidden" name="formhash" value="abc12345">'
+            '<a href="member.php?mod=logging&action=login&loginhash=deadbeef">x</a>'
+        )
+
+        scrubbed = _scrub_login_html(html)
+
+        assert "abc12345" not in scrubbed
+        assert "deadbeef" not in scrubbed
+        assert scrubbed.count("***") == 2
+
+    def test_scrubs_value_before_name_and_single_quotes(self):
+        html = (
+            '<input value="SENTINEL_FORM" name="formhash">'
+            "<input type='password' value='SENTINEL_PASS' name='password'>"
+            '<input name="username" value="user">'
+        )
+
+        scrubbed = _scrub_login_html(html)
+
+        assert "SENTINEL_FORM" not in scrubbed
+        assert "SENTINEL_PASS" not in scrubbed
+        assert scrubbed.count("***") == 2
+        assert 'value="user"' in scrubbed
+
+    def test_scrubs_hidden_auth_and_hash_inputs(self):
+        html = (
+            "<INPUT TYPE='hidden' VALUE='SENTINEL_AUTH' NAME='auth'>"
+            '<input value="SENTINEL_SEC" name="seccodehash">'
+            '<input name="loginhash" value="SENTINEL_LOGIN">'
+        )
+
+        scrubbed = _scrub_login_html(html)
+
+        assert "SENTINEL_AUTH" not in scrubbed
+        assert "SENTINEL_SEC" not in scrubbed
+        assert "SENTINEL_LOGIN" not in scrubbed
+        assert scrubbed.count("***") == 3
 
 
 class TestLoginRetryConfig:

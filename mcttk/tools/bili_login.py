@@ -22,6 +22,7 @@ import contextlib
 import json
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -30,6 +31,7 @@ PROJECT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_DIR))
 
 from mcttk.core.log_setup import log_error, log_info, setup_logging  # noqa: E402
+from mcttk.core.utils import http_verify  # noqa: E402
 from mcttk.publish.bili.poster import (  # noqa: E402
     NAV_URL,
     BiliError,
@@ -227,9 +229,16 @@ def save_cookies(path: Path, cookies: dict) -> Path:
     if not payload:
         raise LoginError("没有取到任何 cookie，未写入文件")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp_name)
+        raise
     with contextlib.suppress(OSError):
         os.chmod(path, 0o600)  # Windows 上基本无效，POSIX 上能挡住同机其它用户
     return path
@@ -313,7 +322,7 @@ def main() -> int:
     bili_config, http_config = load_bili_config(args.config)
     out_path = Path(args.out) if args.out else _default_cookie_path(bili_config)
     request_timeout = int(http_config.get("timeout") or 30)
-    verify = http_config.get("verify_ssl", True)
+    verify = http_verify(http_config)
 
     log_info("[登录] 目标文件: %s", out_path)
     session = build_session(http_config)

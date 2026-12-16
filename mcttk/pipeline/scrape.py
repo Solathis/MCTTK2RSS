@@ -64,15 +64,34 @@ def filter_news_by_types(news_list: list, config: dict) -> list:
     log_info("[过滤] 类型过滤: %d/%d 条保留（被过滤: %s）", len(filtered), len(news_list), detail)
     return filtered
 
+class StateLoadError(RuntimeError):
+    """状态文件损坏/结构错误；不能自动回退成「首次运行」。"""
+
+
 def load_state(state_file: str) -> dict:
-    """加载处理状态"""
-    if os.path.exists(state_file):
-        try:
-            with open(state_file, encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:  # noqa: BLE001
-            log_warning("状态文件 %s 读取失败，将重置为初始状态", state_file, exc_info=True)
-    return {"posted_urls": [], "last_run": None, "_first_run": True}
+    """加载处理状态。
+
+    只有文件不存在才表示真正的首次运行。文件存在但解析失败、编码异常或形状不对时
+    抛错并保留原文件：把它当首次运行会把当前全部候选标成已处理，造成整批静默漏发。
+    """
+    if not os.path.exists(state_file):
+        return {"posted_urls": [], "last_run": None, "_first_run": True}
+    if not os.path.isfile(state_file):
+        raise StateLoadError(f"状态文件不是普通文件: {state_file}")
+    try:
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise StateLoadError(f"读取状态文件失败: {state_file}（{exc}）") from exc
+    if not isinstance(state, dict):
+        raise StateLoadError(f"状态文件顶层必须是对象: {state_file}")
+    posted_urls = state.get("posted_urls", [])
+    if not isinstance(posted_urls, list) or not all(isinstance(url, str) for url in posted_urls):
+        raise StateLoadError(f"状态文件 posted_urls 必须是字符串数组: {state_file}")
+    failed_attempts = state.get("failed_attempts", {})
+    if not isinstance(failed_attempts, dict):
+        raise StateLoadError(f"状态文件 failed_attempts 必须是对象: {state_file}")
+    return state
 
 def save_state(state_file: str, state: dict):
     """保存处理状态"""
@@ -123,6 +142,7 @@ def _fetch_all_news(config: dict) -> list:
     feedback_config = config.get('feedback_site', {})
     if feedback_config.get('enabled', False):
         feedback_started = time.monotonic()
+        scraper = None
         try:
             scraper = FeedbackScraper(config)
             feedback_sections = scraper.get_latest_articles()
@@ -138,6 +158,9 @@ def _fetch_all_news(config: dict) -> list:
                         article['url'] = base + article['url']
                     if not article.get('release_date'):
                         article['release_date'] = ''
+                    if not article.get('url') or article['url'] in seen_urls:
+                        continue
+                    seen_urls.add(article['url'])
                     all_news.append(article)
                     feedback_total += 1
                 detail.append(
@@ -149,6 +172,11 @@ def _fetch_all_news(config: dict) -> list:
             log_warning("[主] Feedback 不可用（curl_cffi 未安装？）: %s", e)
         except Exception as e:
             log_error("[主] Feedback 获取失败: %s", e, exc_info=True)
+        finally:
+            if scraper is not None:
+                close = getattr(scraper, "close", None)
+                if callable(close):
+                    close()
     else:
         log_debug("[主] feedback_site 未启用，跳过")
 
@@ -187,24 +215,26 @@ def _filter_and_check_state(all_news: list, config: dict, state_file: str,
                      "本次 --dry-run 不写状态", len(filtered))
             return None
         log_info("[主] 检测到首次运行，将当前 %d 条新闻标记为已处理（不发布历史内容）", len(filtered))
+
+        # 先把 output 里已有的产物基线算出来并写入 .posted.json，再推进 .state.json。
+        # 顺序反过来时，`.posted.json` 损坏会让状态已经前进、发布基线却没写，
+        # 人工重建基线又可能把历史产物全部补发。任何一步失败都保持「仍是首次运行」。
+        save_dir = config["output"]["save_dir"]
+        poster_state_file = os.path.join(save_dir, ".posted.json")
+        existing_posted = load_posted(poster_state_file) if os.path.exists(save_dir) else set()
+        existing_stems = {
+            os.path.splitext(os.path.basename(p))[0]
+            for p in glob.glob(os.path.join(save_dir, "*.txt"))
+        }
+        if existing_stems:
+            existing_posted.update(existing_stems)
+            save_posted(poster_state_file, existing_posted)
+            log_info("[主] 已将 output 目录中 %d 个文件标记为已发布", len(existing_stems))
+
         posted_urls.update(n['url'] for n in filtered)
         state["posted_urls"] = list(posted_urls)
         state.pop("_first_run", None)
         save_state(state_file, state)
-
-        # 同时将 output 目录中已有的文件标记为已发布，避免重复发布
-        save_dir = config["output"]["save_dir"]
-        poster_state_file = os.path.join(save_dir, ".posted.json")
-        if os.path.exists(save_dir):
-            existing_posted = load_posted(poster_state_file)
-            existing_stems = {
-                os.path.splitext(os.path.basename(p))[0]
-                for p in glob.glob(os.path.join(save_dir, "*.txt"))
-            }
-            if existing_stems:
-                existing_posted.update(existing_stems)
-                save_posted(poster_state_file, existing_posted)
-                log_info("[主] 已将 output 目录中 %d 个文件标记为已发布", len(existing_stems))
 
         return None
 

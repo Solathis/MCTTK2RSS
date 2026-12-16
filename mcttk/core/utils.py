@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 from collections.abc import Callable
+from urllib.parse import urlsplit
 
 # ── 项目路径 ───────────────────────────────────────────
 # 仓库根目录（本文件在 mcttk/core/ 下）；配置放 config/，词表放 glossary/。
@@ -27,12 +28,40 @@ def find_image(news_dir: str, stem: str) -> str | None:
     return None
 
 
+def is_safe_link_url(url: str) -> bool:
+    """外部链接只允许 Web/邮件协议；data:、javascript:、file: 一律降级成纯文本。"""
+    text = str(url or "").strip()
+    if not text:
+        return False
+    try:
+        scheme = urlsplit(text).scheme.lower()
+    except ValueError:
+        return False
+    return scheme in ("http", "https", "mailto")
+
+
+class PostedLoadError(ValueError):
+    """已发布记录读取/格式错误；调用方需要明确告知用户，不能当成空集合。"""
+
+
 def load_posted(state_file: str) -> set:
-    """读取「已发布」记录（文件名 stem 集合）。文件不存在时返回空集合。"""
-    if os.path.isfile(state_file):
+    """读取「已发布」记录（文件名 stem 集合）。
+
+    只对「文件不存在」返回空集合。文件存在但读不了或形状不对时抛错并带上路径：
+    把它当成空集合会让补发流程重新发布所有历史文章，代价比中止一轮大得多。
+    """
+    if not os.path.exists(state_file):
+        return set()
+    if not os.path.isfile(state_file):
+        raise PostedLoadError(f"已发布记录不是普通文件: {state_file}")
+    try:
         with open(state_file, encoding="utf-8") as f:
-            return set(json.load(f))
-    return set()
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise PostedLoadError(f"读取已发布记录失败: {state_file}（{exc}）") from exc
+    if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+        raise PostedLoadError(f"已发布记录格式错误（应为字符串数组）: {state_file}")
+    return set(data)
 
 
 def _atomic_write_json(path: str, payload, tmp_prefix: str) -> None:

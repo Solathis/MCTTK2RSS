@@ -49,12 +49,22 @@ KEEP_BILINGUAL_HEADINGS = (
 )
 
 
+def normalize_renderer(value) -> str:
+    """正文模型取值归一化：strip/lower 后只认 html/opus，其他回退 html。"""
+    text = str(value or "html").strip().lower()
+    return text if text in ("html", "opus") else "html"
+
+
 def is_signature_link(url: str) -> bool:
     """是否是必须保留超链接的署名地址（其余外链统一降级成纯文本）。"""
     parts = urlsplit(url or "")
+    if (parts.scheme or "").lower() not in ("http", "https"):
+        return False
     if (parts.hostname or "").lower() != SIGNATURE_HOST:
         return False
-    return parts.path.lower().startswith(SIGNATURE_PATH)
+    path = parts.path.lower()
+    prefix = SIGNATURE_PATH.lower()
+    return path == prefix or path.startswith(prefix + "/")
 
 
 def degrade_link(label: str, url: str, *, keep: str = LINK_KEEP_BOTH) -> str:

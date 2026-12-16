@@ -103,8 +103,8 @@ class TestInlineNodes:
         assert nodes[0]["link"]["show_text"] == "预览版[测试版]"
 
     def test_url_with_parentheses(self):
-        nodes = inline_nodes("[A](https://github.com/jiubook/MCTTK_(b))")
-        assert nodes[0]["link"]["link"] == "https://github.com/jiubook/MCTTK_(b)"
+        nodes = inline_nodes("[A](https://github.com/jiubook/MCTTK/a_(b))")
+        assert nodes[0]["link"]["link"] == "https://github.com/jiubook/MCTTK/a_(b)"
 
     def test_newline_kept_inside_words(self):
         assert inline_nodes("第一行\n第二行")[0]["word"]["words"] == "第一行\n第二行"

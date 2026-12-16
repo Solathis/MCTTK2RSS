@@ -513,9 +513,8 @@ PR 描述必须包含五段，缺一段就是不合格 PR：
 | `release.yml` | 推 `v*` tag | 门禁 → 推 GHCR → 离线包 → Release |
 
 **定时抓取不在 GitHub Actions 里跑**：日常运行交给容器里的 `python -m mcttk.scheduler`
-（`docker compose up -d` 之后的默认入口，`MCTTK_INTERVAL` 控制间隔）。仓库里有一个
-`scrape.yml.BAK`，它是早期用 Actions 定时跑抓取的备份文件 —— GitHub 不认 `.BAK` 后缀，
-所以它不会触发任何任务，改它也不会有任何效果。
+（`docker compose up -d` 之后的默认入口，`MCTTK_INTERVAL` 控制间隔）。早期用 Actions
+定时抓取的备份文件已移除，仓库工作流只保留 `ci.yml` 与 `release.yml`。
 
 真要用 Actions 定时跑，必须先解决**状态与产物的持久化**：runner 是临时的、`output/`
 （产物 + 四份状态文件）都不入库，缺 `.state.json` 时每次运行都会被当成「首次运行」，

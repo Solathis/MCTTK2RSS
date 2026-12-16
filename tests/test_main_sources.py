@@ -128,3 +128,29 @@ class TestDryRunDoesNotTouchFilesystem:
 
         assert (tmp_path / "output").is_dir()
 
+
+class TestFeedbackDedup:
+    def test_duplicate_feedback_url_is_merged_once(self, tmp_path, monkeypatch):
+        class FakeFeedbackScraper:
+            def __init__(self, config):
+                self.config = config
+
+            def get_latest_articles(self):
+                article = {
+                    "title": "Duplicate", "url": "https://feedback.example/a",
+                    "release_date": "",
+                }
+                return {
+                    "one": {"name_cn": "一", "articles": [article]},
+                    "two": {"name_cn": "二", "articles": [dict(article)]},
+                }
+
+        monkeypatch.setattr(main, "FeedbackScraper", FakeFeedbackScraper, raising=False)
+        monkeypatch.setattr(main, "get_latest_news_list", lambda **kwargs: [])
+        config = _config(tmp_path)
+        config["version_manifest"] = {"enabled": False}
+        config["feedback_site"] = {"enabled": True, "base_url": "https://feedback.example"}
+
+        news = main._fetch_all_news(config)
+
+        assert [item["url"] for item in news] == ["https://feedback.example/a"]

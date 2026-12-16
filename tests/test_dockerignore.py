@@ -29,3 +29,6 @@ class TestSensitiveFilesIgnored:
 
     def test_dotenv_ignored(self):
         assert ".env" in _ignored_paths()
+
+    def test_logs_ignored(self):
+        assert "logs/" in _ignored_paths()

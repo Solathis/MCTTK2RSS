@@ -4,9 +4,11 @@
 """
 import json
 import os
+import sys
 
 import pytest
 
+import mcttk.cli as cli
 import mcttk.pipeline.bili as main
 from mcttk.publish.bili import poster as bili_poster
 
@@ -34,12 +36,14 @@ class FakeBiliPoster:
     instances = []
     default_outcomes = [LIVE]
     login_error = None
+    post_error = None
 
     def __init__(self, bili_config, http_config=None, session=None):
         self.cfg = bili_config
         self.http_cfg = http_config
         self.outcomes = list(FakeBiliPoster.default_outcomes)
         self.login_error = FakeBiliPoster.login_error
+        self.post_error = FakeBiliPoster.post_error
         self.posted_stems = []
         self.html_paths = []
         self.cover_paths = []
@@ -54,6 +58,8 @@ class FakeBiliPoster:
         self.posted_stems.append(stem)
         self.html_paths.append(html_path)
         self.cover_paths.append(cover_path)
+        if self.post_error:
+            raise self.post_error
         index = min(len(self.posted_stems) - 1, len(self.outcomes) - 1)
         return self.outcomes[index]
 
@@ -63,6 +69,7 @@ def fake_poster(monkeypatch):
     FakeBiliPoster.instances = []
     FakeBiliPoster.default_outcomes = [LIVE]
     FakeBiliPoster.login_error = None
+    FakeBiliPoster.post_error = None
     monkeypatch.setattr(bili_poster, "BilibiliPoster", FakeBiliPoster)
     monkeypatch.setattr(main.time, "sleep", lambda *_: None)
 
@@ -130,6 +137,13 @@ def _state(save_dir):
     if not path.is_file():
         return set()
     return set(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _failures(save_dir):
+    path = save_dir / ".bili_failures.json"
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 # ── run_post_bili ────────────────────────────────────
@@ -221,6 +235,121 @@ class TestRunPostBili:
 
         assert result["failed"] == 1
         assert _state(save_dir) == set()
+
+    def test_failed_runtime_article_is_retried_next_run(self, save_dir):
+        FakeBiliPoster.default_outcomes = [FAILED, LIVE, LIVE]
+        item = _write_article(save_dir, "news_a")
+
+        main.run_post_bili([item], _make_config(save_dir))
+
+        assert _failures(save_dir)["news_a"]["state"] == "retry"
+        assert _failures(save_dir)["news_a"]["attempts"] == 1
+
+        # 下一轮只抓到新文章 B，A 仍应作为运行期失败记录自动补投
+        FakeBiliPoster.default_outcomes = [LIVE, LIVE]
+        item_b = _write_article(save_dir, "news_b")
+        result = main.run_post_bili([item_b], _make_config(save_dir))
+
+        assert result["success"] == 2
+        assert FakeBiliPoster.instances[-1].posted_stems == ["news_b", "news_a"]
+        assert _state(save_dir) == {"news_a", "news_b"}
+        assert "news_a" not in _failures(save_dir)
+
+    def test_failed_article_retry_stops_after_max_attempts(self, save_dir):
+        FakeBiliPoster.default_outcomes = [FAILED]
+        item = _write_article(save_dir, "news_a")
+
+        main.run_post_bili([item], _make_config(save_dir))
+        config = _make_config(save_dir)
+        config["retry"] = {"bili_publish_max_attempts": 2}
+        main.run_post_bili([], config)
+        main.run_post_bili([], config)
+
+        failure = _failures(save_dir)["news_a"]
+        assert failure["attempts"] == 2
+        assert failure["state"] == "gave_up"
+        assert len(FakeBiliPoster.instances) == 2
+
+    def test_unknown_outcome_is_not_auto_retried(self, save_dir):
+        FakeBiliPoster.default_outcomes = [{**FAILED, "unknown": True}]
+        item = _write_article(save_dir, "news_a")
+
+        main.run_post_bili([item], _make_config(save_dir))
+        main.run_post_bili([], _make_config(save_dir))
+
+        assert _failures(save_dir)["news_a"]["state"] == "unknown"
+        assert len(FakeBiliPoster.instances) == 1
+
+    def test_unconfirmed_exception_keeps_unknown_and_blocks_retry(self, save_dir):
+        FakeBiliPoster.post_error = ValueError("aid 无法解析")
+        item = _write_article(save_dir, "news_a")
+
+        result = main.run_post_bili([item], _make_config(save_dir))
+        main.run_post_bili([], _make_config(save_dir))
+
+        assert result["failed"] == 1
+        assert _failures(save_dir)["news_a"]["state"] == "unknown"
+        assert _state(save_dir) == set()
+        assert len(FakeBiliPoster.instances) == 1
+
+    def test_full_flow_skips_processed_article_with_unknown_state(self, save_dir):
+        """采集状态被重置后同一 stem 再进入 processed，也不能绕过 unknown 禁重投。"""
+        item = _write_article(save_dir, "news_a")
+        (save_dir / ".posted_bili.json").write_text("[]", encoding="utf-8")
+        (save_dir / ".bili_failures.json").write_text(json.dumps({
+            "news_a": {"attempts": 1, "state": "unknown", "last_error": "结果不明"},
+        }), encoding="utf-8")
+
+        result = main.run_post_bili([item], _make_config(save_dir))
+
+        assert result["success"] == 0
+        assert all(inst.posted_stems == [] for inst in FakeBiliPoster.instances)
+        assert _state(save_dir) == set()
+
+    def test_attempt_marker_is_persisted_before_submit(self, save_dir, monkeypatch):
+        item = _write_article(save_dir, "news_a")
+        seen = []
+        real_save = main._save_bili_failures
+
+        def spy(directory, failures):
+            seen.append({stem: dict(record) for stem, record in failures.items()})
+            return real_save(directory, failures)
+
+        monkeypatch.setattr(main, "_save_bili_failures", spy)
+
+        main.run_post_bili([item], _make_config(save_dir))
+
+        assert seen, "提交前必须先写失败账本"
+        assert seen[0]["news_a"]["state"] == "unknown"
+        assert _state(save_dir) == {"news_a"}
+
+    def test_marker_write_failure_blocks_submission(self, save_dir, monkeypatch):
+        item = _write_article(save_dir, "news_a")
+
+        def boom(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(main, "_save_bili_failures", boom)
+
+        result = main.run_post_bili([item], _make_config(save_dir))
+
+        assert result["failed"] == 1
+        assert all(inst.posted_stems == [] for inst in FakeBiliPoster.instances)
+        assert _state(save_dir) == set()
+
+    def test_failed_first_run_is_not_seeded_as_history(self, save_dir):
+        FakeBiliPoster.default_outcomes = [FAILED, LIVE, LIVE]
+        item = _write_article(save_dir, "news_a")
+
+        main.run_post_bili([item], _make_config(save_dir))
+
+        # 基线文件已经存在（内容 []），下一轮抓到的 B 不能把失败的 A 种子成历史
+        FakeBiliPoster.default_outcomes = [LIVE, LIVE]
+        item_b = _write_article(save_dir, "news_b")
+        main.run_post_bili([item_b], _make_config(save_dir))
+
+        assert FakeBiliPoster.instances[-1].posted_stems == ["news_b", "news_a"]
+        assert _state(save_dir) == {"news_a", "news_b"}
 
     def test_missing_html_is_generated_on_demand(self, save_dir, monkeypatch):
         item = _write_article(save_dir, "news_a", with_html=False)
@@ -453,6 +582,102 @@ class TestRunPostBili:
 
         assert FakeBiliPoster.instances[0].cover_paths[0].endswith("news_a.jpg")
 
+    def test_bad_max_per_run_and_interval_do_not_crash(self, save_dir):
+        item = _write_article(save_dir, "news_a")
+
+        result = main.run_post_bili(
+            [item], _make_config(save_dir, max_per_run="oops", interval_seconds="oops")
+        )
+
+        assert result["success"] == 1
+
+
+class TestPendingBiliRetries:
+    def test_only_retry_state_is_auto_resumed(self, save_dir):
+        _write_article(save_dir, "news_a")
+        config = _make_config(save_dir)
+        (save_dir / ".bili_failures.json").write_text(
+            json.dumps({"news_a": {"attempts": 1, "state": "retry"}}), encoding="utf-8",
+        )
+        assert main._has_pending_bili_retries(config) is True
+
+        for state in ("unknown", "gave_up"):
+            (save_dir / ".bili_failures.json").write_text(
+                json.dumps({"news_a": {"attempts": 1, "state": state}}), encoding="utf-8",
+            )
+            assert main._has_pending_bili_retries(config) is False
+
+        (save_dir / ".bili_failures.json").write_text(
+            json.dumps({"news_a": {"attempts": 1, "state": "retry"}}), encoding="utf-8",
+        )
+        assert main._has_pending_bili_retries(_make_config(save_dir, enabled=False)) is False
+
+
+class TestCorruptFailureLedger:
+    def test_full_flow_stops_without_posting(self, save_dir):
+        item = _write_article(save_dir, "news_a")
+        ledger = save_dir / ".bili_failures.json"
+        ledger.write_text("{broken", encoding="utf-8")
+
+        result = main.run_post_bili([item], _make_config(save_dir))
+
+        assert result["success"] == 0
+        assert FakeBiliPoster.instances == []
+        assert ledger.read_text(encoding="utf-8") == "{broken", "坏账本必须原样保留，不能被空记录覆盖"
+
+    def test_post_only_stops_without_posting(self, save_dir):
+        _write_article(save_dir, "news_a")
+        (save_dir / ".posted_bili.json").write_text("[]", encoding="utf-8")
+        ledger = save_dir / ".bili_failures.json"
+        ledger.write_text("[]", encoding="utf-8")
+
+        result = main.run_post_only_bili(_make_config(save_dir))
+
+        assert result["success"] == 0
+        assert FakeBiliPoster.instances == []
+        assert ledger.read_text(encoding="utf-8") == "[]"
+
+    def test_pending_retries_check_fails_closed(self, save_dir):
+        (save_dir / ".bili_failures.json").write_text("{broken", encoding="utf-8")
+
+        assert main._has_pending_bili_retries(_make_config(save_dir)) is True
+
+
+class TestCliBiliDispatch:
+    def _run_cli(self, monkeypatch, config, argv):
+        monkeypatch.setattr(cli, "setup_logging", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "load_main_config", lambda: config)
+        monkeypatch.setattr(cli, "_log_config_summary", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "_log_runtime_selfcheck", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "_should_run_notify_recheck", lambda args: False)
+        monkeypatch.setattr(cli, "log_section", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "log_info", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "log_warning", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "log_error", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "elapsed_since", lambda *a, **k: "0s")
+        monkeypatch.setattr(cli, "load_dotenv", lambda *a, **k: None)
+        monkeypatch.setattr(cli.io, "TextIOWrapper", lambda *a, **k: sys.stdout)
+        monkeypatch.setattr(cli, "run_scrape", lambda *a, **k: [])
+        monkeypatch.setattr(sys, "argv", ["mcttk", *argv])
+        return cli.main()
+
+    def test_retry_queue_triggers_publish_without_new_articles(self, save_dir, monkeypatch):
+        """没有新文章、MCBBS 也没有待办时，B站 retry 队列仍要能通过 CLI 自动补投。"""
+        _write_article(save_dir, "news_a")
+        (save_dir / ".posted_bili.json").write_text("[]", encoding="utf-8")
+        (save_dir / ".bili_failures.json").write_text(json.dumps({
+            "news_a": {"attempts": 1, "state": "retry", "last_error": "code=-400", "updated_at": 1},
+        }), encoding="utf-8")
+        config = _make_config(save_dir)
+        config["openai_compat"] = {"api_key": "test", "host": "api.test"}
+        FakeBiliPoster.default_outcomes = [LIVE]
+
+        self._run_cli(monkeypatch, config, ["--publish", "bilibili"])
+
+        assert FakeBiliPoster.instances
+        assert FakeBiliPoster.instances[0].posted_stems == ["news_a"]
+        assert _state(save_dir) == {"news_a"}
+
 
 # ── run_post_only_bili ───────────────────────────────
 
@@ -527,6 +752,13 @@ class TestPublishFilters:
 
         assert main._filter_bili_queue([item], self.FILTERS) == [item]
 
+    def test_non_utf8_json_does_not_abort_filter(self, save_dir):
+        broken = save_dir / "news_bad.json"
+        broken.write_bytes(b"\xff")
+        item = ("news_bad", str(save_dir / "news_bad.txt"), str(broken))
+
+        assert main._filter_bili_queue([item], self.FILTERS) == [item]
+
     def test_non_object_json_is_skipped(self, save_dir):
         """能解析但不是对象的是产物，不是文章：跳过这一篇，不能让整批崩。"""
         bad = save_dir / "news_arr.json"
@@ -573,14 +805,15 @@ class TestRunPostOnlyBiliBaseline:
         assert FakeBiliPoster.instances == []
         assert _state(save_dir) == {"news_old_a", "news_old_b"}
 
-    def test_empty_state_file_reseeds(self, save_dir):
-        """清空成 [] 就等于「重新做基线」，这是文档给的补投/清零开关。"""
+    def test_empty_state_file_is_initialized_not_reseeded(self, save_dir):
+        """[] 只表示「基线已建、当时没有历史」，不能把后来所有文章重新种子成历史。"""
         _write_article(save_dir, "news_a")
         (save_dir / ".posted_bili.json").write_text("[]", encoding="utf-8")
 
         result = main.run_post_only_bili(_make_config(save_dir))
 
-        assert result["success"] == 0
+        assert result["success"] == 1
+        assert FakeBiliPoster.instances[0].posted_stems == ["news_a"]
         assert _state(save_dir) == {"news_a"}
 
     def test_next_run_posts_only_new_articles(self, save_dir):

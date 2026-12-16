@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
-from mcttk.core.config import _get_cfg
+from mcttk.core.config import _get_cfg, config_int
 from mcttk.core.glossary import (
     _get_glossary,
     build_glossary_prompt_for,
@@ -251,12 +251,21 @@ def translate_text(text, system_prompt=None, use_glossary=True, config=None, glo
     endpoint = cfg["openai_compat"]["endpoint"]
     api_key = cfg["openai_compat"]["api_key"]
     model = cfg["openai_compat"]["model"]
-    max_tokens = int(cfg["openai_compat"].get("max_tokens", 10000))
-    timeout = int(cfg["openai_compat"].get("timeout", 120))
+    max_tokens = config_int(
+        cfg["openai_compat"].get("max_tokens", 10000), 10000,
+        name="openai_compat.max_tokens", minimum=1,
+    )
+    timeout = config_int(
+        cfg["openai_compat"].get("timeout", 120), 120,
+        name="openai_compat.timeout", minimum=1,
+    )
     # 翻译请求带着 bearer API key，这里的 verify 必须是 ca_bundle/verify_ssl 的统一判定，
     # 否则配了 ca_bundle 的 TLS 解密环境会在这一步直接证书报错
     verify = http_verify(cfg["http"])
-    max_retries = int(cfg.get("retry", {}).get("translation", {}).get("max_retries", 3))
+    max_retries = config_int(
+        cfg.get("retry", {}).get("translation", {}).get("max_retries", 3), 3,
+        name="retry.translation.max_retries", minimum=0,
+    )
     proxies = _make_proxies(cfg)
 
     if not api_key or "********" in api_key:
@@ -330,6 +339,10 @@ def translate_text(text, system_prompt=None, use_glossary=True, config=None, glo
             log_error("[翻译] 连接失败: %s", e)
         except requests.exceptions.HTTPError as e:
             log_error("[翻译] HTTP 错误: %s | 响应: %s", e, _short_error(getattr(e, 'response', None)))
+        except requests.exceptions.RequestException as e:
+            # ChunkedEncodingError / ContentDecodingError / TooManyRedirects 等
+            # 也属于瞬时请求异常，必须按 max_retries 重试而不是直接冒泡。
+            log_error("[翻译] 请求异常: %s", e)
         except (KeyError, IndexError) as e:
             log_error("[翻译] 响应格式错误: %s", e)
             return None
@@ -376,6 +389,12 @@ def _parse_batch_translation(translated_result: str, batch: list,
             单条批次里模型的一段解释也会是"1 行 = 1 项"，会被当成译文写进结果。
     """
     batch_translations = {}
+    allowed = {
+        idx for idx in (_item_translate_idx(item) for item in (batch or [])) if idx >= 0
+    }
+    seen: set[int] = set()
+    rejected: set[str] = set()
+    duplicated: set[str] = set()
     # 兼容 {"translations": [...]} 与裸数组两种返回结构
     items = _extract_translation_items(_parse_json_response(translated_result))
     if not items:
@@ -389,7 +408,9 @@ def _parse_batch_translation(translated_result: str, batch: list,
             if not isinstance(obj, dict) or "id" not in obj:
                 continue
             tid = str(obj["id"])
-            if not tid.startswith("t"):
+            idx = _item_translate_idx(obj)
+            if idx < 0 or idx not in allowed:
+                rejected.add(tid)
                 continue
             # 兼容 API 返回 translated_text 或 text 两种字段名
             value = _clean_translation_value(
@@ -397,8 +418,13 @@ def _parse_batch_translation(translated_result: str, batch: list,
             )
             if not value:
                 continue
-            with contextlib.suppress(ValueError):
-                batch_translations[int(tid[1:])] = value
+            if idx in seen:
+                # 同一 id 第二次出现不再覆盖：后到值可能是模型重复输出，
+                # 保留先到值至少让结果与「按顺序返回」的预期一致。
+                duplicated.add(tid)
+                continue
+            seen.add(idx)
+            batch_translations[idx] = value
     else:
         # 回退：模型完全没按 JSON 返回时，按行与输入顺序对齐。
         # 仅在"行数与条目数完全一致"且"返回内容不含 JSON 片段"时采用，
@@ -422,6 +448,11 @@ def _parse_batch_translation(translated_result: str, batch: list,
     if batch and not batch_translations:
         log_warning(f"[翻译] 警告: 未能解析出任何译文（期望 {len(batch)} 项），"
               f"返回内容前 200 字符: {translated_result[:200]!r}")
+    if rejected:
+        log_warning("[翻译] 忽略了不属于当前批次的 id: %s", ", ".join(sorted(rejected)))
+    if duplicated:
+        log_warning("[翻译] 忽略了重复的 id（保留首次出现的译文）: %s",
+                    ", ".join(sorted(duplicated)))
     return batch_translations
 
 
@@ -429,7 +460,12 @@ def _item_translate_idx(item: dict) -> int:
     """从 {"id": "t0007"} 取出 7；取不到返回 -1"""
     tid = str((item or {}).get("id") or "")
     if tid.startswith("t") and tid[1:].isdigit():
-        return int(tid[1:])
+        try:
+            return int(tid[1:])
+        except ValueError:
+            # 少数 Unicode 数字（如 "²"）能通过 isdigit 但不能转 int；按无效 ID 处理，
+            # 否则一条坏 ID 会让整批已取到的译文被丢弃
+            return -1
     return -1
 
 
@@ -461,11 +497,23 @@ def translate_blocks(blocks: list, config=None, glossary=None) -> list:
         return blocks
 
     translate_started = time.monotonic()
-    max_workers = int(cfg.get("concurrency", {}).get("translation_workers", 3))
-    batch_max_chars = int(cfg.get("concurrency", {}).get("batch_max_chars", 1000))
-    batch_max_items = int(cfg.get("concurrency", {}).get("batch_max_items", 10))
+    max_workers = config_int(
+        cfg.get("concurrency", {}).get("translation_workers", 3), 3,
+        name="concurrency.translation_workers", minimum=1, maximum=32,
+    )
+    batch_max_chars = config_int(
+        cfg.get("concurrency", {}).get("batch_max_chars", 1000), 1000,
+        name="concurrency.batch_max_chars", minimum=1,
+    )
+    batch_max_items = config_int(
+        cfg.get("concurrency", {}).get("batch_max_items", 10), 10,
+        name="concurrency.batch_max_items", minimum=1,
+    )
     # 返回被截断时允许拆几层重试（0 = 不重试，退回"整批丢弃"的旧行为）
-    parse_retries = int(cfg.get("retry", {}).get("translation", {}).get("parse_retries", 2))
+    parse_retries = config_int(
+        cfg.get("retry", {}).get("translation", {}).get("parse_retries", 2), 2,
+        name="retry.translation.parse_retries", minimum=0,
+    )
     batches = _chunk_items_for_translation(items_to_translate, max_chars=batch_max_chars, max_items=batch_max_items)
     system_prompt = cfg["prompts"]["translate_blocks_system"]
     translate_idx_to_translation = {}
@@ -560,7 +608,10 @@ def translate_blocks(blocks: list, config=None, glossary=None) -> list:
 
     if max_workers <= 1:
         for i, batch in enumerate(batches):
-            translate_idx_to_translation.update(translate_batch(i, batch))
+            try:
+                translate_idx_to_translation.update(translate_batch(i, batch))
+            except Exception as e:  # noqa: BLE001 - 与并发分支一致：单批异常不中断整篇
+                log_error(f"[翻译] 批次异常: {e}")
     else:
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = {executor.submit(translate_batch, i, b): i for i, b in enumerate(batches)}
@@ -584,8 +635,14 @@ def translate_blocks(blocks: list, config=None, glossary=None) -> list:
             gls,
             run_repair_batch,
             cfg["prompts"],
-            max_rounds=int(gls_cfg.get("verify_max_rounds", 1)),
-            max_items=int(gls_cfg.get("verify_max_items", 20)),
+            max_rounds=config_int(
+                gls_cfg.get("verify_max_rounds", 1), 1,
+                name="glossary.verify_max_rounds", minimum=0,
+            ),
+            max_items=config_int(
+                gls_cfg.get("verify_max_items", 20), 20,
+                name="glossary.verify_max_items", minimum=0,
+            ),
         )
 
     translated_count = 0
@@ -609,6 +666,25 @@ def translate_blocks(blocks: list, config=None, glossary=None) -> list:
                  translated_count, len(items_to_translate),
                  source_chars, translated_chars, len(batches), elapsed_since(translate_started))
     return blocks
+
+
+def all_translatable_blocks_failed(blocks: list) -> bool:
+    """存在可译正文，但没有任何一块拿到译文。
+
+    部分块失败时保留原文是现有降级策略；所有块都失败时不能当成「翻译完成」
+    继续保存并推进状态，否则 API 整轮不可用会发布整篇英文且失去重试机会。
+    只有图片/代码块（没有可译文本）的文章不算翻译失败。
+    """
+    has_text = False
+    for block in blocks or []:
+        if block.get("type") in ("img", "pre"):
+            continue
+        if not (block.get("source_text") or "").strip():
+            continue
+        has_text = True
+        if (block.get("translated_text") or "").strip():
+            return False
+    return has_text
 
 
 _SUMMARY_SKIP_TYPES = ("img", "pre", "code")

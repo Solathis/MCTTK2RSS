@@ -36,8 +36,11 @@ def _read_glossary_file(glossary_path: str) -> dict:
     try:
         with open(glossary_path, encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
         log_error(f"[词汇表] 加载失败 {os.path.basename(glossary_path)}: {e}")
+        return {}
+    if not isinstance(data, dict):
+        log_error(f"[词汇表] 顶层必须是对象 {os.path.basename(glossary_path)}")
         return {}
     return {
         "terms": data.get("terms", {}),

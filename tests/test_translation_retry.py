@@ -63,6 +63,38 @@ class TestSalvage:
         assert "抢救" in capsys.readouterr().out
 
 
+class TestBatchIdValidation:
+    def test_ids_outside_current_batch_are_dropped(self, capsys):
+        batch = [{"id": "t0003", "text": "a"}]
+        raw = json.dumps(
+            {"translations": [
+                {"id": "t0000", "translated_text": "别的批次"},
+                {"id": "t0003", "translated_text": "本批"},
+            ]},
+            ensure_ascii=False,
+        )
+
+        result = _parse_batch_translation(raw, batch)
+
+        assert result == {3: "本批"}
+        assert "不属于当前批次" in capsys.readouterr().out
+
+    def test_duplicate_id_keeps_first_value(self, capsys):
+        batch = [{"id": "t0000", "text": "a"}]
+        raw = json.dumps(
+            {"translations": [
+                {"id": "t0000", "translated_text": "首次"},
+                {"id": "t0000", "translated_text": "重复"},
+            ]},
+            ensure_ascii=False,
+        )
+
+        result = _parse_batch_translation(raw, batch)
+
+        assert result == {0: "首次"}
+        assert "重复的 id" in capsys.readouterr().out
+
+
 # ── 拆分重试 ────────────────────────────────────────
 
 class TestSplitRetry:

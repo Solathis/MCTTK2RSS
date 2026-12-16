@@ -87,3 +87,12 @@ class TestLoadModulesConfig:
         monkeypatch.setattr(main, "CONFIG_DIR", str(tmp_path))
 
         assert main._load_modules_config() == {"default_modules": []}
+
+    @pytest.mark.parametrize("payload", [b"{", b"\xff", b"[]"])
+    def test_bad_modules_config_falls_back_to_none(self, tmp_path, monkeypatch, payload):
+        import mcttk.core.config as main
+
+        (tmp_path / "modules_config.json").write_bytes(payload)
+        monkeypatch.setattr(main, "CONFIG_DIR", str(tmp_path))
+
+        assert main._load_modules_config() is None

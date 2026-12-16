@@ -89,6 +89,16 @@ class FakeSession:
         return [call[1] for call in self.calls if call[0] == method]
 
 
+class TestRendererNormalization:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [("OPUS", "opus"), (" opus ", "opus"), ("html", "html"), ("weird", "html"), (None, "html")],
+    )
+    def test_poster_uses_shared_renderer_normalization(self, value, expected):
+        poster = BilibiliPoster({"renderer": value, "cookie_file": ""}, session=FakeSession())
+        assert poster.renderer == expected
+
+
 @pytest.fixture
 def cookies(monkeypatch):
     monkeypatch.setenv("BILI_SESSDATA", "sess-data")
@@ -245,6 +255,13 @@ class TestSaveDraft:
         assert payload["tid"] == "1"
         assert payload["tid"] != payload["category"]
 
+    def test_payload_uses_configured_template_id(self):
+        session = FakeSession(DRAFT_OK)
+
+        make_poster(session, template_id=7).save_draft("标题", "<p>正文</p>")
+
+        assert session.calls[0][2]["data"]["tid"] == "7"
+
     def test_business_error_raises_with_code(self, cookies):
         session = FakeSession(err(-400, "参数错误"))
         with pytest.raises(BiliError) as excinfo:
@@ -355,6 +372,64 @@ class TestPublish:
         assert "cookie" in result["error"]
         assert session.urls("POST") == [bili_poster.DRAFT_URL]
 
+    def test_draft_timeout_is_marked_unknown(self, cookies):
+        session = FakeSession(requests.Timeout("read timed out"))
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+        assert result["draft_aid"] is None
+
+    def test_draft_5xx_is_marked_unknown(self, cookies):
+        session = FakeSession(FakeResponse(raw_text="server error", status=500))
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+
+    def test_draft_missing_aid_is_marked_unknown(self, cookies):
+        session = FakeSession(ok({}))
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+
+    def test_draft_business_rejection_is_not_unknown(self, cookies):
+        session = FakeSession(err(-400, "参数错误"))
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is False
+        assert result["unknown"] is False
+
+    def test_draft_non_json_is_marked_unknown(self, cookies):
+        session = FakeSession(FakeResponse(raw_text="<html>oops</html>"))
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+
+    def test_draft_server_timeout_code_is_marked_unknown(self, cookies):
+        session = FakeSession(err(-504, "服务端繁忙"))
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+
+    def test_draft_unparseable_aid_is_marked_unknown(self, cookies):
+        session = FakeSession(ok({"aid": "not-a-number"}))
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+        assert session.urls("POST") == [bili_poster.DRAFT_URL]
+
     def test_non_json_response(self, cookies):
         session = FakeSession(FakeResponse(raw_text="<html>oops</html>"))
         with pytest.raises(BiliError):
@@ -460,6 +535,20 @@ class TestImages:
 
         assert (uploaded, dropped) == (0, 1)
         assert "example.com" not in new_html  # 宁可少图也不能留外链
+        assert "<img" not in new_html
+
+    def test_rehost_decodes_amp_and_escapes_written_url(self, cookies):
+        session = FakeSession(
+            FakeResponse(status=200, content=PNG_BYTES),
+            ok({"url": "https://i0.hdslb.com/new.png?a=1&b=2"}),
+        )
+        html = '<img src="https://example.com/a.png?a=1&amp;b=2" alt="a">'
+
+        new_html, uploaded, dropped = make_poster(session).rehost_images(html)
+
+        assert (uploaded, dropped) == (1, 0)
+        assert any("?a=1&b=2" in call[1] for call in session.calls if call[0] == "GET")
+        assert "new.png?a=1&amp;b=2" in new_html
 
     def test_rehost_drops_insecure_url(self, cookies):
         session = FakeSession()
@@ -981,6 +1070,62 @@ class TestPostNewsFileOpus:
         assert arg["opus"]["title"] == "测试标题 [AI翻译]"
         assert arg["summary"] == "你好世界"
 
+    def test_draft_timeout_is_marked_unknown(self, cookies, tmp_path):
+        json_path, opus_path = _write_opus_article(tmp_path)
+        session = FakeSession(requests.Timeout("read timed out"))
+
+        result = _opus_poster(session, submit="publish").post_news_file(
+            "news_x", str(json_path), str(opus_path)
+        )
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+        assert result["draft_aid"] is None
+
+    def test_draft_5xx_is_marked_unknown(self, cookies, tmp_path):
+        json_path, opus_path = _write_opus_article(tmp_path)
+        session = FakeSession(FakeResponse(raw_text="server error", status=500))
+
+        result = _opus_poster(session, submit="publish").post_news_file(
+            "news_x", str(json_path), str(opus_path)
+        )
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+
+    def test_draft_missing_article_id_is_marked_unknown(self, cookies, tmp_path):
+        json_path, opus_path = _write_opus_article(tmp_path)
+        session = FakeSession(FakeResponse({"code": 0, "data": {}}))
+
+        result = _opus_poster(session, submit="publish").post_news_file(
+            "news_x", str(json_path), str(opus_path)
+        )
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+
+    def test_draft_unparseable_article_id_is_marked_unknown(self, cookies, tmp_path):
+        json_path, opus_path = _write_opus_article(tmp_path)
+        session = FakeSession(FakeResponse({"code": 0, "data": {"article_id": "oops"}}))
+
+        result = _opus_poster(session, submit="publish").post_news_file(
+            "news_x", str(json_path), str(opus_path)
+        )
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+
+    def test_draft_non_json_is_marked_unknown(self, cookies, tmp_path):
+        json_path, opus_path = _write_opus_article(tmp_path)
+        session = FakeSession(FakeResponse(raw_text="<html>oops</html>"))
+
+        result = _opus_poster(session, submit="publish").post_news_file(
+            "news_x", str(json_path), str(opus_path)
+        )
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+
 
 # ── 发布报错后的回查 ─────────────────────────────────
 
@@ -1061,6 +1206,28 @@ class TestPublishRecovery:
 
         assert result["ok"] is False
         assert "-504" in result["error"]
+
+    def test_same_title_created_before_submit_is_not_claimed(self, cookies, tmp_path):
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(ctime=int(time.time()) - 120)),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is False
+
+    def test_multiple_recent_same_title_articles_are_ambiguous(self, cookies, tmp_path):
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(article_id=11), _article(article_id=12)),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is False
 
     def test_different_title_not_matched(self, cookies, tmp_path):
         session = FakeSession(

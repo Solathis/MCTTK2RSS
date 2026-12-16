@@ -6,7 +6,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from mcttk.core.log_setup import log_debug, log_info
+from mcttk.core.log_setup import log_debug, log_info, log_warning
 from mcttk.news.converter.core import J2MMConverter
 
 
@@ -17,7 +17,9 @@ def _write_atomic(path: str, content: str) -> None:
     进程被打断会留下半截 .txt，补发时就会把截断的正文发出去。
     """
     directory = os.path.dirname(os.path.abspath(path))
-    fd, tmp_path = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=directory)
+    # 前缀必须是短的固定值：把完整目标文件名塞进临时文件名前缀，会在 NAME_MAX=255
+    # 的文件系统上把合法的长输出文件名挤出 ENAMETOOLONG
+    fd, tmp_path = tempfile.mkstemp(prefix=".mcttk-", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             f.write(content)
@@ -43,14 +45,29 @@ def convert_json_file(json_path: str, output_prefix: str = None, modules_config:
     blocks = data.get("blocks") or []
 
     bbcode_content = conv.convert_to_bbcode(data)
+    # 先把两种格式都生成出来：Markdown 是派生产物，转换失败不该让已完成的
+    # BBCode/JSON 变成「半成品」被补发队列在下一轮重复发布。
+    try:
+        md_content = conv.convert_to_markdown(data)
+    except Exception:  # noqa: BLE001 - Markdown 渲染失败只降级，不影响 BBCode 发布
+        log_warning("[转换] Markdown 渲染失败，跳过 .md 产物: %s", json_path, exc_info=True)
+        md_content = None
     bbcode_path = f'{stem}.txt'
     _write_atomic(bbcode_path, bbcode_content)
     log_debug("[转换] BBCode: %s（%d 块 → %d 字符）", bbcode_path, len(blocks), len(bbcode_content))
 
-    md_content = conv.convert_to_markdown(data)
     md_path = f'{stem}.md'
-    _write_atomic(md_path, md_content)
-    log_debug("[转换] Markdown: %s（%d 字符）", md_path, len(md_content))
+    if md_content is not None:
+        try:
+            _write_atomic(md_path, md_content)
+        except OSError:
+            log_warning("[转换] Markdown 写入失败，保留 BBCode，跳过 .md: %s",
+                        md_path, exc_info=True)
+            md_path = None
+        else:
+            log_debug("[转换] Markdown: %s（%d 字符）", md_path, len(md_content))
+    else:
+        md_path = None
 
     return bbcode_path, md_path
 
@@ -125,6 +142,5 @@ def _load_modules(path):
 
 
 def _save(content, path):
-    with open(path, 'w', encoding='utf-8') as f:
-        f.write(content)
+    _write_atomic(path, content)
     log_info(f'[OK] {path}')

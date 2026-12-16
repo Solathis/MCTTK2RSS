@@ -373,7 +373,13 @@ def get_logger() -> logging.Logger:
     写向当前 sys.stdout 的兜底处理器，保证消息不会被静默丢弃。
     """
     logger = logging.getLogger(LOGGER_NAME)
-    if not logger.handlers:
+    has_own_handler = any(
+        isinstance(handler, (DailyFileHandler, _StdoutHandler))
+        for handler in logger.handlers
+    )
+    if not has_own_handler:
+        # 不能只看 handlers 是否非空：pytest 等宿主可能挂了 LogCaptureHandler，
+        # 那会让兜底输出丢失，导致 capsys/caplog 断言按测试顺序随机失败。
         logger.setLevel(logging.DEBUG)
         logger.propagate = False
         logger.addHandler(_StdoutHandler(level=logging.DEBUG))
@@ -389,6 +395,8 @@ def reset_logging():
         logger.removeHandler(handler)
         with contextlib.suppress(Exception):
             handler.close()
+    logger.setLevel(logging.NOTSET)
+    logger.propagate = True
 
     if _stdout_tee is not None:
         with contextlib.suppress(Exception):

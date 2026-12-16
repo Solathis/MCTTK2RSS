@@ -15,6 +15,20 @@ class PostResult:
     url: str
     tid: int | None = None
     needs_audit: bool = False
+    # 帖子 ID 的来源：发帖响应最可靠；「我的帖子」精确标题回查只用于结果不明后的补认领。
+    tid_source: str = "发帖响应"
+
+
+class PostResultUnknown(RuntimeError):
+    """发帖请求可能已经成功、但响应无法确认结果；不能按普通失败直接重发。
+
+    existing_tids 是提交前「我的帖子」里已有的同标题 tid 快照：本轮与下一轮都只认
+    快照之外的新帖；None 表示没有可靠快照，此时不能自动认领。
+    """
+
+    def __init__(self, message: str = "", *, existing_tids: set[int] | None = None):
+        super().__init__(message)
+        self.existing_tids = existing_tids
 
 
 @dataclass(frozen=True)

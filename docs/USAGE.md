@@ -23,6 +23,7 @@ uv sync
 ```bash
 uv sync --extra captcha   # ddddocr + Pillow，用于 MCBBS 验证码自动识别
 uv sync --extra feedback  # curl_cffi，用于爬取 Feedback 网站
+uv sync --extra login     # qrcode，用于 B站扫码登录工具
 ```
 
 也可使用 pip：
@@ -38,6 +39,7 @@ pip install requests beautifulsoup4 urllib3
 # 可选：
 pip install ddddocr Pillow   # 验证码识别
 pip install curl_cffi        # Feedback 爬虫
+pip install qrcode           # B站扫码登录
 ```
 
 ### 2. 配置
@@ -248,12 +250,19 @@ cookie 过期（投稿报 `-101` / `-111`）时重跑一次即可。然后在 `c
 所以 Docker Compose 里留空 `BILI_SESSDATA=` 不会把文件里的值覆盖掉。两处都没有 cookie 时
 专栏整段跳过（日志一条 WARNING，不计入失败），其余流程照常跑。
 
-**首次启用会先做基线**：`output/.posted_bili.json` 不存在（或内容为空）时，第一次运行把
-`output` 里已有的 `news_*.json` 全部记为「已投稿」，**一篇都不投**，之后只投新翻译的文章。
-升级到带专栏的版本时不用手动清理历史。要补投历史：删掉（或清空成 `[]`）
-`output/.posted_bili.json`，再用 `--post-only --publish bilibili --bili-backfill` 跑
+**首次启用会先做基线**：`output/.posted_bili.json` 不存在时，第一次运行把
+`output` 里已有的 `news_*.json` 全部记为「已投稿」并写出该文件（即使内容是 `[]`），
+**一篇都不投**，之后只投新翻译的文章。升级到带专栏的版本时不用手动清理历史。
+要补投历史：删掉 `output/.posted_bili.json`，再用 `--post-only --publish bilibili --bili-backfill` 跑
 （`--bili-backfill` 就是「这次明确要补投，别做基线」的开关，同样受 `max_per_run` 限制，
 一次投不完就多跑几次）。
+
+**运行期失败才会自动补投**：运行期实际投稿失败的文章记在 `output/.bili_failures.json`，
+下一轮全流程（即使没有新文章也会检查这个队列）最多再尝试
+`retry.bili_publish_max_attempts`（默认 3，含首次）次；超过后保留
+`gave_up` 记录、不再自动补投，可用 `--post-only` 人工重试。投稿结果不明（接口报错但稿件
+可能已生成且回查未确认）记为 `unknown`，**不会**自动重投，需先到创作中心核对。
+历史未投稿文章不会因为全流程自动补投进入队列，仍只通过 `--post-only` 补投。
 
 **投放范围**（`publish_types` / `exclude_sources`）在投稿前按文章元数据过滤：
 
@@ -261,12 +270,12 @@ cookie 过期（投稿报 `-101` / `-111`）时重跑一次即可。然后在 `c
   （`java_snapshot` / `java_prerelease` / `java_rc` / `java_release` / `bedrock_beta` / `bedrock_release`）。
   模板默认是**版本发布类全放**，于是官方 API 的「快讯」（类型落到 `other`）和时评不会进专栏。
 - `exclude_sources`：不投专栏的来源，默认排除 `feedback`（论坛式的更新日志搬运）。
-  目前能区分的是 `minecraft_api` 与 `feedback`：版本清单（Piston manifest）补出来的文章
-  抓取阶段同样记成 `minecraft_api`，要按版本类型排除请用 `publish_types`。
+  目前能区分 `minecraft_api`、`version_manifest`（Piston 版本清单补齐）与 `feedback`；
+  旧版生成的产物里可能仍记为 `minecraft_api`，按来源排除时以产物里实际保存的 `source` 为准。
 - 两项**留空或删掉即不过滤**（老配置行为不变）；被跳过的文章会在日志里逐条写明原因。
 
 `bilibili.max_per_run`（默认 3）对全流程和 `--post-only` 都生效：单次运行最多投这么多篇，
-剩下的下次运行再投（全流程只投当批新文章，补投用 `--post-only`）。
+剩下的不会自动进入全流程队列，补投用 `--post-only`；运行期失败记录按上面的重试规则处理。
 
 **审核通过后的群推送（pushrelay）**：`notify.enabled` 打开后，MCBBS 发帖成功与 B站专栏投稿成功
 （`submit: "publish"`，草稿不算）都不会立刻推送，而是先按文章 stem 登记到
@@ -284,12 +293,24 @@ cookie 过期（投稿报 `-101` / `-111`）时重跑一次即可。然后在 `c
 **任一平台确认可见/发布就写** `output/notify/inbox/<stem>.txt`，把「标题 + 摘要 + 短链接」发出去；
 文案取「已确认可见平台」自己的标题与摘要快照，不会拿未过审版本的文案放行另一个平台；如果同一篇文章
 在另一个平台也登记过但仍在审核，它的短链接会一并附上，至少有一条能正常打开。**同一个 stem 只通知
-一次**：首次通知后另一个平台才过审不会补发，也不会改写已经写入的 inbox 消息。两个平台都还在审核时
+一次** 是正常路径：首次通知后另一个平台才过审不会补发，也不会改写已经写入的 inbox 消息。两个平台都还在审核时
 留在队列；B站未通过/已删除（`-1`/`-4`）时若还有 MCBBS 条目就继续等 MCBBS 过审（同时去掉被拒平台
 的文案与链接），否则丢弃并记日志。待推送条目超过 `notify.pending_max_age_hours`（默认 168 小时）
 仍未确认就移出队列并记日志；已经确认可见的不受影响。回查放在本轮发布之前，所以当轮刚发的文章
 一定等到下一轮确认；`--dry-run` / `--scrape-only` 不回查。缺 B站 cookie 时 B站状态本轮不更新，
-但 MCBBS 条目仍按匿名探测处理。推送文本样例：
+但 MCBBS 条目仍按匿名探测处理。B站被拒时若拒绝状态写入账本失败，不会阻塞同一篇
+MCBBS 的交付：先剥离 B站快照继续处理 MCBBS；只有没有其它可交付平台时才保留条目下轮重试。
+
+**交付语义是至少一次，而不是恰好一次**：正常路径下同一 stem 只生成一份通知意图，但故障窗口会重复：
+
+1. MCTTK 已经写入 inbox、还没来得及写账本（写盘失败或进程被杀），如果 pushrelay 已经取走并删除 inbox
+   文件，下一轮回查会再写一次同名的 `<stem>.txt`；
+2. pushrelay 发送成功后移入 `sent/` 失败，或发送请求已被 QQ 受理但响应丢失，pushrelay 按网络错误重试。
+
+账本里的 `delivery` 只表示「已写入 inbox」，不是「群消息已收到」。如果要求同一 stem 绝不重复，需要
+pushrelay 按 `<stem>` 做持久去重；只改 MCTTK 无法承诺恰好一次。
+
+推送文本样例：
 
 ```text
 【幻翼块讯 更新】
@@ -783,6 +804,9 @@ python -m mcttk.tools.sync_glossary --tsv data/raw/latest.tsv   # 离线：用�
 python -m mcttk.tools.sync_glossary --no-index               # 不写 glossary/glossary.auto.index.json
 ```
 
+生成的两个公开词表文件会补齐 group/other 读权限（至少 `0644`），方便容器内非属主 UID
+读取；其它状态文件的权限不变。
+
 **数据源怎么选**：
 
 | 源 | 取自 | 新鲜度 | 适用 |
@@ -877,7 +901,7 @@ checkout 一份，而 `output/`（产物 + 四份状态文件）都**不入库**
 | 只留状态文件（产物丢了） | 某一轮生成了文章但没发出去（登录失败、站点拒绝），下一轮已经没有那篇产物可补发，而它的 URL 早记进 `.state.json` —— **这篇永远发不出去** |
 | 只留产物（状态丢了） | 每一轮都被当成「首次运行」：把当前抓到的新闻记为已处理、把现有产物记为已发布，然后结束；日志是绿的，一篇都不会发 |
 | 缺 `.posted.json`（`.state.json` 还在） | 等于「一篇都没发过」，默认开启的 `retry.backfill_unposted` 会把目录里留着的文章重新发一遍 |
-| 缺 `.posted_bili.json` | 启用专栏后 `--post-only` 会先把现有文章整批记为「已投稿」做基线，一篇都不投 |
+| 缺 `.posted_bili.json` | 启用专栏后首次运行会先把现有文章整批记为「已投稿」做基线，一篇都不投 |
 | 缺 `.mcbbs_threads.json` | 发帖后还没补上高亮的帖子找不回来（已发出去的帖子本身不受影响） |
 
 可选做法：
@@ -915,7 +939,7 @@ git diff --cached --quiet || {
 当成历史跳过了。
 
 `CONTRIBUTING.md` 的「持续集成与发版」写了仓库自带的两个工作流只做 CI 与发布，定时抓取
-不在其中；`scrape.yml.BAK` 是早期那套 Actions 定时抓取的备份，已停用。
+不在其中；早期那套 Actions 定时抓取备份已移除。
 
 ## 配置参考
 
@@ -1051,10 +1075,11 @@ git diff --cached --quiet || {
     "download": { "max_retries": 3 },
     "login": { "max_attempts": 3, "wait_seconds": 10 },
     "backfill_unposted": true,
-    "max_article_attempts": 3
+    "max_article_attempts": 3,
+    "bili_publish_max_attempts": 3
   },
   "concurrency": {
-    "translation_workers": 3,
+    "translation_workers": 1,
     "batch_max_chars": 1000,
     "batch_max_items": 10
   },
@@ -1101,8 +1126,8 @@ git diff --cached --quiet || {
   所以发布报错后会按标题 + 最近 15 分钟回查创作中心稿件列表（只读 GET）：确认生成了就按成功
   记账并打印地址/状态，查不到才判失败。**客户端读超时（`requests` 抛出的传输异常）也算这一类**，
   一样会回查；列表比发布接口慢一拍，所以查不到会等几秒再查，最多 3 次。
-  同名稿件必须带可用的创建时间（`publish_time`，待审核稿件回落 `ctime`）才认，没有时间戳或
-  时间在未来的条目一律跳过——分不清是不是这次发的，认错了会漏掉真正该补发的那篇。
+  同名稿件必须带可用的创建时间（`publish_time`，待审核稿件回落 `ctime`）、在本次提交开始后创建，
+  且是时间窗内唯一的同名稿件才认；没有时间戳、提交前已存在或多候选一律跳过，避免把旧稿认成本次成功。
   没能确认成功的那一次**不要直接重跑 `--post-only`**——草稿可能已经被发布消耗，重跑会再发一篇
   重复的；先到创作中心看清楚再决定。已知错误码会翻成人话：`37124` 专栏内容超 10 万字、
   `-504` 服务端超时（稿件可能已生成）
@@ -1112,17 +1137,41 @@ git diff --cached --quiet || {
 - **验证码**：登录时若遇到验证码，优先从这次失败的登录响应里取验证码表单（站点要求验证码时，
   那张页面本身就是带验证码的登录页），取不到再重取登录页；识别仍用 `ddddocr`，单次流程最多试 5 次，
   识别失败时用 `captcha_answer` 备用答案。验证码页解析不出来时会把响应写进日志目录
-  （`mcbbs_login_*.html`，`auth` 令牌与密码框已打码）并在日志里记 `[登录排查]`，便于对照站点改版
+  （`mcbbs_login_*.html`，`auth` / `formhash` 等令牌与密码框已打码）并在日志里记 `[登录排查]`，
+  便于对照站点改版
 - **登录重试**：整段登录失败（验证码页结构不符、风控页、网络抖动）时换一个新会话重试，
   默认 3 次、间隔 10 秒，由 `retry.login.max_attempts` / `retry.login.wait_seconds` 控制。
   凭证被站点明确拒绝（密码错误、安全问题）不重试，避免把失败计数刷上去又触发验证码
+- **MCBBS 发帖结果不明**：POST 超时、连接中断、服务端返回 5xx（含 408）或响应里既没有帖子 ID 也没有明确错误时，不按普通
+  失败直接重发，而是先用「我的帖子」回查。提交前会记下同标题旧帖的 tid 快照，回查只认快照之外、
+  标题精确匹配的唯一新帖（本轮与后续轮次同一规则）；只有旧帖、多候选或缺少快照时都写入
+  `.mcbbs_posts.json` 的 `unknown` 状态，后续轮次继续回查、补发队列跳过它。确认确实没发出后，
+  可手工删除该 stem 的 unknown 记录再做补发。「我的帖子」的每一页都会校验，任一页无法确认为
+  列表（登录页、风控页或改版）时整体按无效快照处理，不当作「没有帖子」、也不使用部分结果
+  认领旧帖。POST 前会先落一份
+  `unknown` 意图记录，写盘失败则不提交；站点明确拒绝且确认没有建帖时才清除这份预置记录。
+  跨轮回查只认同一站点、同一账号、同一版块的记录，换配置后保留待人工核对。
+  跨轮确认成功后同样会按本地产物恢复分类并登记待补高亮。
+  独立入口 `python -m mcttk.publish.mcbbs` 也会跳过 `unknown` 记录，不能用普通续跑或显式选篇绕过。
 - **输出文件**：文件名自动处理非法字符，同名文件自动加序号避免冲突
 - **失败重试**：处理失败的文章**不会**被标记为已处理，下次运行会自动重试；
   连续失败达到 `retry.max_article_attempts`（默认 3）次后才放弃，避免个别坏链接被反复重试
 - **失败补发**：登录失败会让整轮 MCBBS 发布跳过，文章留在 `output/` 里但没进
   `.posted.json`。`retry.backfill_unposted`（默认 `true`）让**下一次运行**把这些「已生成但
   未发布」的文章一起发掉，每篇在日志里单独打一条 `[发布] 补发: <文件名>`；没有待补发文章时
-  不会多跑一轮登录。想只让全流程发新文章就设为 `false`，改完用 `--post-only` 手动补
+  不会多跑一轮登录。想只让全流程发新文章就设为 `false`，改完用 `--post-only` 手动补。
+  `.posted.json` 不存在时会在首次发帖前先建立，创建失败就本轮不发布，避免「帖子已发但
+  下一轮当成一篇都没发过」再次重发
+- **B站失败补投**：运行期投稿失败才写 `output/.bili_failures.json`，自动补投最多
+  `retry.bili_publish_max_attempts` 次（含首次，默认 3）；`unknown` 结果不自动重投。
+  保存草稿的读超时、连接重置、5xx、`code=-504`、HTTP 200 但响应不是 JSON 或
+  「成功但没返回 aid/article_id」或成功响应里的 ID 无法解析也按 `unknown` 处理，避免下一轮
+  重复建草稿；投稿过程中抛出的其他未确认异常同样保留 `unknown`，不会降级成自动补投。
+  `.bili_failures.json` 存在但损坏、不可读或不是 JSON 对象时，本轮 B站发布直接中止并保留
+  原文件，不会当成空记录继续投稿。
+  每次提交前会先把该 stem 记为 `unknown`，成功或明确失败后再更新/清除；若进程在请求前后
+  被中断，记录会保持 `unknown`，需要人工核对后再决定是否删除。
+  历史未投稿文章不会被基线或全流程自动纳入，仍由 `--post-only` 负责
 - **翻译丢译文**：批量翻译开启了结构化输出（`openai_compat.json_schema`），
   解析同时兼容 `{"translations": [...]}` / 裸数组、`translated_text` / `text` 两种字段名。
   若某批返回完全无法解析，日志会输出 `[翻译] 警告: ...` 而不是静默丢弃
@@ -1136,8 +1185,9 @@ git diff --cached --quiet || {
   `curl: (60) unable to get local issuer certificate`。正确做法是用 `http.ca_bundle`
   指向中间人软件的 CA 证书（`.pem`），校验照旧保留——这份 CA 对翻译请求、新闻抓取、
   头图下载、论坛发帖、专栏投稿全都生效；`http.verify_ssl: false` 只是最后手段，
-  它同时关掉 `requests` 与 `curl_cffi` 两边的校验 —— 而翻译请求带着 bearer API key，
-  关掉校验等于把密钥和文章正文交给中间人。日志会给出这两种处理建议
+  它会关掉翻译、抓取、Feedback、B站等客户端的证书校验，但**不会**关掉 MCBBS 论坛
+  登录与发帖的校验（凭证客户端始终验证证书，TLS 解密环境请用 `ca_bundle`）——而翻译
+  请求带着 bearer API key，关掉校验等于把密钥和文章正文交给中间人。日志会给出这两种处理建议
 - **配置模板里的占位符**：`openai_compat.host` 默认是 `api.example.com`、`model` 是
   `gpt-4o`，`main.py` 见到 `example` 会当成「翻译 API 未配置」直接退出（`--post-only`
   除外）。复制模板后必须把 host / model 换成自己的服务商
@@ -1155,7 +1205,12 @@ git diff --cached --quiet || {
   `output/.posted_bili.json` 后会先把现有文章重新记为「已投稿」做基线（一篇都不投），
   要真补投就用 `--post-only --bili-backfill`。删除 `output/.mcbbs_threads.json` 只是丢掉
   高亮的追踪记录（已发出去的帖子不受影响），但发帖后还没补上高亮的帖子就找不回来了
+- `output/.bili_failures.json` 记录运行期投稿失败/未知状态，`output/.mcbbs_posts.json` 里的
+  `unknown` 记录用于阻止结果不明时自动重发；手工删除它们前先到平台核对稿件是否已经生成。
+  两个文件存在但损坏、不可读或格式不对时，相应平台本轮发布直接中止并保留原文件，
+  不会按空记录继续。
 - **状态文件不入库**：`.state.json` / `.posted.json` / `.posted_bili.json` /
+  `.bili_failures.json` /
   `.mcbbs_threads.json` / `.mcbbs_posts.json` / `.bili_posts.json` /
   `.notify_pending.json` / `.notify_ledger.json` 与 `output/notify/` 共享目录都写在输出目录里、被 `.gitignore` 显式忽略 —— 它们属于具体部署的
   `output` 卷，不是源码。换机器、重建卷、重装容器之前把整个 `output/` 备份出来：只丢

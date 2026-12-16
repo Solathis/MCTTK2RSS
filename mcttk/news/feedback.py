@@ -8,6 +8,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
+from mcttk.core.config import config_int
 from mcttk.core.log_setup import (
     elapsed_since,
     log_debug,
@@ -18,6 +19,7 @@ from mcttk.core.log_setup import (
 from mcttk.core.utils import http_verify
 from mcttk.news.parser import extract_blocks_in_order
 from mcttk.news.translator import (
+    all_translatable_blocks_failed,
     blocks_to_plaintext,
     summarize_translated,
     translate_blocks,
@@ -42,6 +44,23 @@ _TLS_ERROR_MARKERS = (
     "sslcertverificationerror",
     "unable to get local issuer",
 )
+
+_SAFE_RESPONSE_HEADERS = {
+    "content-type", "content-length", "content-encoding",
+    "date", "server", "cf-mitigated", "retry-after",
+}
+
+
+def _safe_response_headers(headers) -> dict:
+    """只记录排障需要的响应头，绝不把 Set-Cookie 等会话信息写进日志。"""
+    try:
+        items = headers.items()
+    except AttributeError:
+        return {}
+    return {
+        str(name): value for name, value in items
+        if str(name).lower() in _SAFE_RESPONSE_HEADERS
+    }
 
 
 def _looks_like_cert_error(exc) -> bool:
@@ -126,6 +145,21 @@ class FeedbackScraper:
         self.ca_bundle = http_config.get('ca_bundle') or ''
         self.verify_ssl = http_config.get('verify_ssl', True)
         self.verify = http_verify(http_config)
+        self.proxies = {
+            key: value for key, value in (http_config.get("proxies") or {}).items() if value
+        } or None
+
+    def close(self) -> None:
+        """关闭 curl_cffi 会话，长驻进程按篇创建 scraper 时不能累积句柄。"""
+        close = getattr(self.session, "close", None)
+        if callable(close):
+            close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
 
     def fetch_page(self, url, referer=None, max_retries=3):
         full_url = urljoin(self.base_url, url)
@@ -147,12 +181,12 @@ class FeedbackScraper:
                 response = self.session.get(
                     full_url, headers=headers,
                     timeout=self.timeout, impersonate="chrome",
-                    verify=self.verify
+                    verify=self.verify, proxies=self.proxies
                 )
 
                 # 记录响应详情
                 log_debug(f"[Feedback] 响应状态码: {response.status_code}")
-                log_debug(f"[Feedback] 响应头: {dict(response.headers)}")
+                log_debug(f"[Feedback] 响应头: {_safe_response_headers(response.headers)}")
 
                 # 检查是否为 Cloudflare 挑战页面
                 if response.status_code == 403:
@@ -195,7 +229,9 @@ class FeedbackScraper:
                     log_error(f"[Feedback] 获取页面失败 {full_url}: {type(e).__name__}: {e}")
                 if hasattr(e, 'response') and e.response is not None:
                     log_debug(f"[Feedback] 错误响应状态码: {e.response.status_code}")
-                    log_debug(f"[Feedback] 错误响应头: {dict(e.response.headers)}")
+                    log_debug(
+                        f"[Feedback] 错误响应头: {_safe_response_headers(e.response.headers)}"
+                    )
                 if attempt < max_retries - 1:
                     continue
         return None
@@ -326,7 +362,10 @@ class FeedbackScraper:
             section_id = section_config.get('section_id')
             if not section_name or not section_id:
                 continue
-            articles_count = int(section_config.get('articles_count', limit_per_section))
+            articles_count = config_int(
+                section_config.get('articles_count', limit_per_section), limit_per_section,
+                name=f"feedback_site.sections[{section_name}].articles_count", minimum=1,
+            )
             data = self._api_get(
                 f"sections/{section_id}/articles.json",
                 params={
@@ -398,9 +437,15 @@ class FeedbackScraper:
         for section_config in configured_sections:
             if not section_config.get('enabled', True):
                 continue
-            section_name = section_config['name']
+            section_name = section_config.get('name')
+            if not section_name:
+                log_warning("[Feedback] 配置栏目缺少 name，跳过")
+                continue
             section_name_cn = section_config.get('name_cn', section_name)
-            articles_count = section_config.get('articles_count', limit_per_section)
+            articles_count = config_int(
+                section_config.get('articles_count', limit_per_section), limit_per_section,
+                name=f"feedback_site.sections[{section_name}].articles_count", minimum=1,
+            )
             if section_name in sections_data:
                 section_info = sections_data[section_name]
                 articles = section_info['articles'][:articles_count]
@@ -455,12 +500,21 @@ def process_feedback_news(news_item: dict, config: dict) -> dict:
     article_started = time.monotonic()
     log_info("[Feedback] 开始处理文章: %s", news_item.get('title', ''))
     scraper = FeedbackScraper(config)
-    article_content = scraper.fetch_article_content(news_item['url'])
+    try:
+        article_content = scraper.fetch_article_content(news_item['url'])
+    finally:
+        close = getattr(scraper, "close", None)
+        if callable(close):
+            close()
     if not article_content:
         log_error("[Feedback] 无法获取文章内容: %s", news_item.get('url', ''))
         return None
 
-    title_to_translate = article_content['title']
+    title_to_translate = (article_content.get('title') or '').strip()
+    content_html = article_content.get('content') or ''
+    if not title_to_translate or not content_html.strip():
+        log_error("[Feedback] 文章缺少标题或正文，跳过: %s", news_item.get('url', ''))
+        return None
     translated_title = translate_text(
         title_to_translate,
         system_prompt=config["prompts"]["translate_title_system"],
@@ -473,10 +527,17 @@ def process_feedback_news(news_item: dict, config: dict) -> dict:
 
     feedback_base_url = config.get('feedback_site', {}).get('base_url', 'https://feedback.minecraft.net')
     full_url = urljoin(feedback_base_url, news_item['url'])
-    blocks = convert_feedback_html_to_blocks(article_content['content'], base_url=full_url)
+    blocks = convert_feedback_html_to_blocks(content_html, base_url=full_url)
     log_info("[Feedback] 正文解析: %d 个内容块（发布日期 %s）",
              len(blocks), article_content.get("posted_date") or "-")
+    if not blocks:
+        log_error("[Feedback] 文章没有正文内容块，跳过: %s", news_item.get('url', ''))
+        return None
     translate_blocks(blocks, config=config)
+    if all_translatable_blocks_failed(blocks):
+        log_error("[Feedback] 正文全部翻译失败，保留原文但本次不保存，等待重试: %s",
+                  news_item.get('url', ''))
+        return None
     summary = summarize_translated(blocks, title=translated_title, config=config)
     log_info("[Feedback] 单篇处理完成，用时 %s", elapsed_since(article_started))
 

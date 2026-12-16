@@ -16,7 +16,7 @@ from mcttk.core.utils import (
     save_posted,
 )
 from mcttk.news.converter import convert_bili_html_file, convert_bili_opus_file
-from mcttk.publish.bili import MAX_BODY_CHARS
+from mcttk.publish.bili import MAX_BODY_CHARS, normalize_renderer
 from mcttk.publish.bili.html import html_char_count
 from mcttk.publish.bili.opus import opus_char_count
 
@@ -178,8 +178,7 @@ def _bili_unknown_stems(save_dir: str) -> set:
 
 def _bili_renderer(config: dict) -> str:
     """专栏正文模型：html（老接口）| opus（新版编辑器段模型）。取值非法时按 html 处理。"""
-    value = str((config.get("bilibili") or {}).get("renderer") or "html").strip().lower()
-    return value if value in ("html", "opus") else "html"
+    return normalize_renderer((config.get("bilibili") or {}).get("renderer"))
 
 
 def _bili_content_suffix(renderer: str) -> str:

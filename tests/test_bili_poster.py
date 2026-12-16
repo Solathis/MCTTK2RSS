@@ -89,6 +89,16 @@ class FakeSession:
         return [call[1] for call in self.calls if call[0] == method]
 
 
+class TestRendererNormalization:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [("OPUS", "opus"), (" opus ", "opus"), ("html", "html"), ("weird", "html"), (None, "html")],
+    )
+    def test_poster_uses_shared_renderer_normalization(self, value, expected):
+        poster = BilibiliPoster({"renderer": value, "cookie_file": ""}, session=FakeSession())
+        assert poster.renderer == expected
+
+
 @pytest.fixture
 def cookies(monkeypatch):
     monkeypatch.setenv("BILI_SESSDATA", "sess-data")

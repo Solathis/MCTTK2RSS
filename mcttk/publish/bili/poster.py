@@ -31,7 +31,7 @@ import urllib3
 
 from mcttk.core.log_setup import log_debug, log_info, log_warning
 from mcttk.core.utils import PROJECT_ROOT, http_verify
-from mcttk.publish.bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS
+from mcttk.publish.bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS, normalize_renderer
 from mcttk.publish.bili.wbi import image_keys, sign_params
 
 # config 里允许 verify_ssl=false（自签代理 / 杀软做 TLS 解密），与 mcttk/news/scraper.py 同口径：
@@ -537,7 +537,7 @@ class BilibiliPoster:
         self.mid = None
         self.uname = ""
         self.submit_mode = self.cfg.get("submit") if self.cfg.get("submit") in ("draft", "publish") else "draft"
-        self.renderer = self.cfg.get("renderer") if self.cfg.get("renderer") in ("html", "opus") else "html"
+        self.renderer = normalize_renderer(self.cfg.get("renderer"))
         # WBI 签名的两个键，由 check_login 从 nav.wbi_img 取；没取到时按需再拉一次
         self.wbi_keys: tuple[str, str] = ("", "")
 

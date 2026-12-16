@@ -89,7 +89,8 @@ class HighlightMixin:
 
         待审核/回收站的帖子按 tid 倒序排在最前，但我们可能又发了几篇，所以留一点
         余量（默认两页）。解析不出内容时把页面落盘，方便对上站点的自定义模板；
-        页面无法确认为列表（风控/登录/改版）时返回 None，不能当成「账号没有帖子」。
+        任意一页无法确认为列表（风控/登录/改版）时返回 None，不能当成「账号没有帖子」，
+        也不能把前面几页的部分结果当成完整快照。
         """
         if not self.session:
             raise RuntimeError("未登录，请先调用 login()")
@@ -102,14 +103,15 @@ class HighlightMixin:
                 time.sleep(1)  # 翻页放慢一点，别把列表页当接口刷
             response = self.session.get(url, timeout=LOGIN_TIMEOUT)
             response.raise_for_status()
+            if not _is_my_threads_list_page(response.text):
+                path = _dump_threads_html(response.text)
+                log_warning("    ⚠ 「我的帖子」第 %d 页无法确认为帖子列表（页面已存: %s）",
+                            page, path or "落盘失败")
+                return None
             page_threads = _parse_my_threads(response.text)
             if not page_threads:
                 if page == 1:
                     path = _dump_threads_html(response.text)
-                    if not _is_my_threads_list_page(response.text):
-                        log_warning("    ⚠ 「我的帖子」页面无法确认为帖子列表（页面已存: %s）",
-                                    path or "落盘失败")
-                        return None
                     log_debug("    · 「我的帖子」列表为空（页面已存: %s）", path or "落盘失败")
                 break
             for item in page_threads:

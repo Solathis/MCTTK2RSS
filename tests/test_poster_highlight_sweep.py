@@ -144,7 +144,10 @@ def _list_html(*rows) -> str:
                       f"{forum}</a></td>" if forum else "")
         parts.append(f"<tbody><tr><th><a href=\"{href}\"{title_class}>{title}</a></th>"
                      f'<td class="num"><a href="{href}">3</a></td>{forum_cell}</tr></tbody>')
-    return f'<div id="ct">{"".join(parts)}</div>'
+    return (
+        '<div class="tbmu"><a href="home.php?mod=space&amp;do=thread&amp;view=me">'
+        f'我的帖子</a></div><div id="ct">{"".join(parts)}</div>'
+    )
 
 
 class TestMyThreadsParser:
@@ -201,7 +204,7 @@ class TestMyThreadsPageValidation:
         monkeypatch.setattr(mcbbs_forum, "_login_debug_dir", lambda: str(tmp_path))
 
     def test_valid_empty_page_is_empty_list(self):
-        session = SweepSession(list_html='<div id="ct"></div>')
+        session = SweepSession(list_html=_list_html())
 
         assert _make_poster(session).fetch_my_threads() == []
 
@@ -212,6 +215,39 @@ class TestMyThreadsPageValidation:
         ):
             session = SweepSession(list_html=html)
             assert _make_poster(session).fetch_my_threads() is None
+
+    def test_generic_skeleton_without_list_markers_returns_none(self):
+        for html in (
+            '<div id="pt"></div><div id="ct"></div>',
+            '<div id="ct"></div>'
+            '<a href="home.php?mod=space&amp;do=thread&amp;view=me">我的帖子</a>',
+        ):
+            session = SweepSession(list_html=html)
+            assert _make_poster(session).fetch_my_threads() is None
+
+    def test_later_page_unconfirmed_discards_partial_snapshot(self):
+        class PagedSession:
+            headers = {}
+
+            def get(self, url, **kwargs):
+                if "page=2" in url:
+                    return FakeResponse('<div id="ct">风控页</div>')
+                return FakeResponse(_list_html((6900, "旧帖子")))
+
+        assert _make_poster(PagedSession()).fetch_my_threads(pages=2) is None
+
+    def test_later_page_confirmed_empty_keeps_earlier_threads(self):
+        class PagedSession:
+            headers = {}
+
+            def get(self, url, **kwargs):
+                if "page=2" in url:
+                    return FakeResponse(_list_html())
+                return FakeResponse(_list_html((6900, "旧帖子")))
+
+        threads = _make_poster(PagedSession()).fetch_my_threads(pages=2)
+
+        assert [item.tid for item in threads] == [6900]
 
     def test_invalid_page_is_not_treated_as_empty_snapshot(self):
         class FakePoster:

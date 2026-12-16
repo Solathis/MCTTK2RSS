@@ -19,10 +19,13 @@ _TID_IN_ANCHOR_RE = re.compile(
     # 早期只认 -1-1 时整页都当"没有标题"，版块列表只能读到第 1 页。
     r'href="(?:forum\.php\?mod=viewthread&(?:amp;)?tid=(\d+)|thread-(\d+)-\d+-\d+\.html)'
 )
-# 「我的帖子」页面有效性：必须看到 Discuz 页面骨架且不能是登录/风控/错误提示页。
-# 空列表与“页面根本没解析出来”是两回事，后者不能当成可靠快照。
+# 「我的帖子」页面有效性：必须看到列表专属的标签栏（tbmu）和「我的帖子」链接，
+# 且不能是登录/风控/错误提示页。Discuz 通用的页面骨架（id=ct/pt）不能证明是列表页。
 _MY_THREADS_PAGE_RE = re.compile(
-    r'id\s*=\s*["\'](?:ct|pt)["\']|do=thread|class\s*=\s*["\'][^"\']*\btbmu\b', re.I
+    r'class\s*=\s*["\'][^"\']*\btbmu\b', re.I
+)
+_MY_THREADS_LINK_RE = re.compile(
+    r'home\.php\?[^"\']*\bdo=thread\b', re.I
 )
 _MY_THREADS_INVALID_RE = re.compile(
     r'id\s*=\s*["\']messagetext["\']|您需要登录|请先登录|登录后查看|seccode|验证码|没有权限',
@@ -176,7 +179,7 @@ def _is_my_threads_list_page(html: str) -> bool:
     page = html or ""
     if not page or _MY_THREADS_INVALID_RE.search(page):
         return False
-    return bool(_MY_THREADS_PAGE_RE.search(page))
+    return bool(_MY_THREADS_PAGE_RE.search(page) and _MY_THREADS_LINK_RE.search(page))
 
 
 def find_thread_tids_by_title(poster, title: str, *, pages: int = 2,

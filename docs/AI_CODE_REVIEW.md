@@ -615,7 +615,7 @@ docker compose config -q
 - 行为变了就改文档：CLI 参数/配置项/日志/数据源/状态语义 → `docs/USAGE.md`；
   部署与镜像 → `docs/DOCKER.md`；贡献流程/结构/测试要求 → `CONTRIBUTING.md` 或
   `AGENTS.local.md` 对应侧；项目简介和最短上手 → `README.md`。历史评审放
-  `docs/archive/YYYY-MM-DD-<主题>.md`。
+  `docs/archive/YYYY-MM-DD-<主题>.md`（该目录只保留在本地，不入库）。
 - 配置项变更按第 2.4 节同步五处；提示词变更同步 `config.sample.json` 并写清原因。
 - 公共函数/模块的 docstring 用中文说明参数、返回值、异常和“为什么”；模块头保持
   `文件名 — 一句话职责`。错误信息要包含文件路径/操作/原因，让用户能自行排查。

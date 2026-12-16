@@ -200,7 +200,8 @@ MCTTK/
 - 大改动先开 issue 或 draft PR 对齐方向，不要写完 500 行才让人看。
 - 行为变更必须同步文档：CLI 参数 / 配置项 → `docs/USAGE.md`，部署与镜像 →
   `docs/DOCKER.md`，贡献流程 → 本文件。历史评审与阶段性结论放
-  `docs/archive/YYYY-MM-DD-<主题>.md`，不要堆在根目录。
+  `docs/archive/YYYY-MM-DD-<主题>.md`（该目录只保留在本地，不入库），不要堆在根目录；
+  需要长期共享的结论应写入对应文档或 issue/PR。
 
 ## 代码质量与风格
 

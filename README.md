@@ -183,7 +183,8 @@ docker compose up -d --build           # 容器化运行，默认每小时一轮
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献指南：环境与命令、代码规范、测试与验证、PR 标准、发版流程 |
 | [docs/USAGE.md](docs/USAGE.md) | 完整用法：全部配置项、CLI 参数、日志、新闻来源、词汇表、注意事项 |
 | [docs/DOCKER.md](docs/DOCKER.md) | Docker / 服务器部署、离线部署、镜像与版本说明 |
-| [docs/archive/](docs/archive/) | 历史设计与评审记录 |
+
+> `docs/archive/` 只保留在本地，不入库；需要长期共享的结论请写入对应文档或 issue/PR。
 
 ## 注意事项
 

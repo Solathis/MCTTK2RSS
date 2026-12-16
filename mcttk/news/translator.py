@@ -460,7 +460,12 @@ def _item_translate_idx(item: dict) -> int:
     """从 {"id": "t0007"} 取出 7；取不到返回 -1"""
     tid = str((item or {}).get("id") or "")
     if tid.startswith("t") and tid[1:].isdigit():
-        return int(tid[1:])
+        try:
+            return int(tid[1:])
+        except ValueError:
+            # 少数 Unicode 数字（如 "²"）能通过 isdigit 但不能转 int；按无效 ID 处理，
+            # 否则一条坏 ID 会让整批已取到的译文被丢弃
+            return -1
     return -1
 
 

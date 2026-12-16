@@ -11,6 +11,8 @@ import mcttk.news.translator as translator
 from mcttk.news.translator import (
     _clean_translation_value,
     _extract_translation_items,
+    _item_translate_idx,
+    _parse_batch_translation,
     _parse_json_response,
     translate_blocks,
 )
@@ -104,6 +106,23 @@ class TestExtractTranslationItems:
     def test_unrecognized_returns_empty(self):
         assert _extract_translation_items({"foo": "bar"}) == []
         assert _extract_translation_items(None) == []
+
+
+class TestItemTranslateIdx:
+    def test_invalid_unicode_digit_is_rejected_without_losing_batch(self):
+        assert _item_translate_idx({"id": "t²"}) == -1
+        batch = [{"id": "t0000", "text": "Hello"}]
+        response = json.dumps(
+            {
+                "translations": [
+                    {"id": "t0000", "translated_text": "你好"},
+                    {"id": "t²", "translated_text": "不该被采用"},
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+        assert _parse_batch_translation(response, batch) == {0: "你好"}
 
 
 # ── translate_blocks 端到端解析 ───────────────────────

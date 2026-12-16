@@ -762,6 +762,28 @@ class TestRecheckMcbbs:
         assert entry["platforms"]["mcbbs"]["url"] == self.URL
         assert not (tmp_path / "notify").exists()
 
+    def test_bili_rejected_ledger_failure_does_not_block_mcbbs_delivery(
+        self, tmp_path, monkeypatch,
+    ):
+        config = self._queue(tmp_path, bili=True)
+        self._probe(monkeypatch, True)
+        poster = FakePoster([_article(state=-1, state_desc="未通过")])
+        real_record = recheck._record_ledger_platforms
+
+        def flaky(cfg, stem, platforms, reason, *, now=None):
+            if reason == "rejected":
+                return False
+            return real_record(cfg, stem, platforms, reason, now=now)
+
+        monkeypatch.setattr(recheck, "_record_ledger_platforms", flaky)
+
+        result = notify.recheck_pending(config, poster=poster)
+
+        assert result["queued"] == 1
+        text = (tmp_path / "notify" / "inbox" / "news_a.txt").read_text(encoding="utf-8")
+        assert "mcbbs.co/thread-6969-1-1.html" in text
+        assert "bilibili.com" not in text
+
     def test_bili_rejected_then_mcbbs_visible_pushes_mcbbs_only(self, tmp_path, monkeypatch):
         config = self._queue(tmp_path, bili=True)
         self._probe(monkeypatch, False)

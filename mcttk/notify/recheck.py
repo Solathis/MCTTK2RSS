@@ -540,13 +540,16 @@ def recheck_pending(config: dict, *, poster=None, mcbbs_poster=None) -> dict:
                     mcbbs_status = "unknown"
 
         if bili_status == "rejected":
-            if not _record_ledger_platforms(config, stem, ["bili"], "rejected", now=now):
-                log_warning("[通知] B站拒绝状态写入账本失败，保留条目下一轮重试: %s", stem)
-                if changed and _still_current(save_dir, stem, original):
-                    updated[stem] = entry
-                continue
+            recorded = _record_ledger_platforms(config, stem, ["bili"], "rejected", now=now)
+            if not recorded:
+                log_warning("[通知] B站拒绝状态写入账本失败: %s", stem)
             if mcbbs_platform is not None:
-                log_warning("[通知] B站稿件未通过或已删除，继续等待 MCBBS 结果: %s", stem)
+                if recorded:
+                    log_warning("[通知] B站稿件未通过或已删除，继续等待 MCBBS 结果: %s", stem)
+                else:
+                    # 另一个平台已确认可见时不能被这条拒绝记录卡住；先交付 MCBBS，
+                    # 交付成功后账本会记为已推送，后续不会再把 B站平台补回来
+                    log_warning("[通知] B站拒绝状态暂未入账，先继续处理 MCBBS: %s", stem)
                 # 去掉被拒平台的快照和链接：不能拿未过审版本的文案放行 MCBBS
                 entry = dict(entry)
                 platforms = dict(entry.get("platforms") or {})
@@ -555,10 +558,15 @@ def recheck_pending(config: dict, *, poster=None, mcbbs_poster=None) -> dict:
                 changed = True
                 bili_platform = None
                 bili_url = ""
-            else:
+            elif recorded:
                 if _still_current(save_dir, stem, original):
                     resolved.add(stem)
                     result["dropped"] += 1
+                continue
+            else:
+                log_warning("[通知] B站拒绝状态写入账本失败，保留条目下一轮重试: %s", stem)
+                if changed and _still_current(save_dir, stem, original):
+                    updated[stem] = entry
                 continue
 
         approved = bili_status == "approved" or mcbbs_status == "approved"

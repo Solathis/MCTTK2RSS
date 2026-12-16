@@ -133,7 +133,7 @@
     ]
   },
   "mcbbs": {
-    "enabled": true,
+    "enabled": false,
     "base_url": "https://www.mcbbs.co",
     "forum_fid": 45,
     "username": "",

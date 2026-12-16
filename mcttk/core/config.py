@@ -9,11 +9,11 @@ from mcttk.core.utils import CONFIG_DIR
 
 DEFAULT_CONFIG = {
     "openai_compat": {
-        "host": "www.example.com",
+        "host": "api.example.com",
         "endpoint": "/v1/chat/completions",
         "api_key_env": "OPENAI_API_KEY",
         "api_key": "",
-        "model": "your-model-name",
+        "model": "gpt-4o",
         "json_schema": True,
         "max_tokens": 10000,
         "timeout": 120
@@ -21,16 +21,20 @@ DEFAULT_CONFIG = {
     "prompts": {
         "translate_text_default": (
             "你是专业的 Minecraft 游戏翻译。请将下面文本翻译成简体中文。\n"
-            "翻译规则：\n"
+            "翻译规则（非常重要）：\n"
             "1. 使用 Minecraft 官方中文译名（Java版）。\n"
             "2. 不要直译游戏术语。\n"
             "要求：\n"
-            "- 保留版本号/编号（如 MC-12345）、URL、代码片段\n"
+            "- 保留版本号/编号（如 MC-12345）、URL、代码片段、反引号内容不被改写\n"
             "- 如包含 Markdown 链接 [text](url)，请只翻译 visible text\n"
             "- 仅输出译文，不要解释"
         ),
         "translate_blocks_system": (
-            "你是 Minecraft 官方更新日志翻译专家，请把用户提供的 JSON 数组逐条翻译成简体中文。\n"
+            "你是 Minecraft 官方更新日志翻译专家，请把用户提供的 JSON 数组逐条翻译成简体中文。"
+            "保持游戏特有的语气，专业且简洁。\n"
+            "翻译规则（非常重要）：\n"
+            "1. 使用 Minecraft 官方中文译名（Java版）。\n"
+            "2. 不要直译游戏术语。\n"
             "输出格式：返回一个 JSON 对象，格式为：\n"
             "{\"translations\": [{\"id\": \"t0000\", \"translated_text\": \"翻译后的中文\"}]}\n"
             "要求：\n"
@@ -41,7 +45,8 @@ DEFAULT_CONFIG = {
             "5. translated_text 字段为翻译后的简体中文"
         ),
         "translate_title_system": (
-            "请将 Minecraft 新闻标题翻译成简体中文。要求：保留版本号/编号/专有名词的拼写，只输出译文标题。"
+            "请将 Minecraft 新闻标题翻译成简体中文。"
+            "要求：保留版本号/编号/专有名词的拼写，不要添加额外解释，只输出译文标题。"
         ),
         "summarize_system": (
             "你是 Minecraft 新闻编辑。下面是已翻译成简体中文的一篇文章，请写一句话摘要，用于文章开头。\n"
@@ -54,7 +59,7 @@ DEFAULT_CONFIG = {
     },
     "minecraft_api": {
         "search_url": "https://net-secondary.web.minecraft-services.net/api/v1.0/zh-cn/search",
-        "pageSize": 10,
+        "pageSize": 5,
         "sortType": "Recent",
         "category": "News",
         "site_base": "https://www.minecraft.net"
@@ -76,6 +81,110 @@ DEFAULT_CONFIG = {
             "java_release": "https://www.minecraft.net/zh-hans/article/minecraft-java-edition-{version_id}"
         }
     },
+    "news_types": {
+        "java_release": True,
+        "java_snapshot": True,
+        "java_prerelease": True,
+        "java_rc": True,
+        "bedrock_release": True,
+        "bedrock_beta": True,
+    },
+    "feedback_site": {
+        "enabled": True,
+        "base_url": "https://feedback.minecraft.net",
+        "knowledge_base_url": (
+            "https://feedback.minecraft.net/hc/en-us/categories/"
+            "115000410252-Knowledge-Base"
+        ),
+        "use_api": True,
+        "api_locale": "en-us",
+        "timeout": 30,
+        "sections": [
+            {
+                "name": "Release Changelogs",
+                "name_cn": "基岩正式版更新日志",
+                "url": (
+                    "https://feedback.minecraft.net/hc/en-us/sections/"
+                    "360001186971-Release-Changelogs"
+                ),
+                "section_id": "360001186971",
+                "enabled": True,
+                "articles_count": 3,
+            },
+            {
+                "name": "Beta and Preview Information and Changelogs",
+                "name_cn": "基岩测试版更新日志",
+                "url": (
+                    "https://feedback.minecraft.net/hc/en-us/sections/"
+                    "360001185332-Beta-and-Preview-Information-and-Changelogs"
+                ),
+                "section_id": "360001185332",
+                "enabled": True,
+                "articles_count": 3,
+            },
+            {
+                "name": "Snapshot Information and Changelogs",
+                "name_cn": "java快照版更新日志",
+                "url": (
+                    "https://feedback.minecraft.net/hc/en-us/sections/"
+                    "360002267532-Snapshot-Information-and-Changelogs"
+                ),
+                "section_id": "360002267532",
+                "enabled": False,
+                "articles_count": 3,
+            },
+            {
+                "name": "Minecraft Education Changelogs",
+                "name_cn": "教育版更新日志",
+                "url": (
+                    "https://feedback.minecraft.net/hc/en-us/sections/"
+                    "360001293291-Minecraft-Education-Changelogs"
+                ),
+                "section_id": "360001293291",
+                "enabled": False,
+                "articles_count": 3,
+            },
+        ],
+    },
+    "mcbbs": {
+        "enabled": False,
+        "base_url": "https://www.mcbbs.co",
+        "forum_fid": 45,
+        "username": "",
+        "password": "",
+        "captcha_answer": "",
+        "sortid_map": {
+            "java_snapshot": 4,
+            "java_prerelease": 4,
+            "java_rc": 4,
+            "java_release": 4,
+            "bedrock_beta": 20,
+            "bedrock_release": 20,
+            "commentary": 16,
+            "normal": 16,
+        },
+        "attach_json": True,
+        "highlight": {
+            "enabled": True,
+            "colors": {
+                "java_release": "#EE1B2E",
+                "java_snapshot": "#3C9D40",
+                "java_prerelease": "#3C9D40",
+                "java_rc": "#3C9D40",
+                "bedrock_release": "#EE1B2E",
+                "bedrock_beta": "#3C9D40",
+                "normal": "#EC1282",
+            },
+            "bold_types": [
+                "java_release", "java_snapshot", "java_prerelease",
+                "java_rc", "bedrock_release", "bedrock_beta",
+            ],
+            "exclude_forums": ["块讯回收区"],
+            "max_attempts": 6,
+            "max_age_hours": 168,
+            "max_age_days": 30,
+        },
+    },
     "http": {
         # 默认开着校验：翻译请求带着 bearer API key，关掉等于把密钥和正文交给中间的任何人。
         # 内网 / 杀毒软件做 TLS 解密导致证书报错时，优先用 ca_bundle 指定它们的根证书。
@@ -85,7 +194,7 @@ DEFAULT_CONFIG = {
         "ca_bundle": "",
         "user_agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
         ),
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "proxies": { "http": "", "https": "" },
@@ -105,7 +214,7 @@ DEFAULT_CONFIG = {
         "bili_publish_max_attempts": 3,
     },
     "concurrency": {
-        "translation_workers": 3,
+        "translation_workers": 1,
         "batch_max_chars": 1000,
         "batch_max_items": 10
     },

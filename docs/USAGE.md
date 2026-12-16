@@ -1072,7 +1072,7 @@ git diff --cached --quiet || {
     "bili_publish_max_attempts": 3
   },
   "concurrency": {
-    "translation_workers": 3,
+    "translation_workers": 1,
     "batch_max_chars": 1000,
     "batch_max_items": 10
   },

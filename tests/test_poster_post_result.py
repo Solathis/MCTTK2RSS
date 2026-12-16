@@ -4,6 +4,7 @@ import json
 import pytest
 import requests
 
+import mcttk.publish.mcbbs.poster as mcbbs_poster
 from mcttk.publish.mcbbs.config import LOGIN_TIMEOUT
 from mcttk.publish.mcbbs.models import MyThread, PostResult, PostResultUnknown
 from mcttk.publish.mcbbs.poster import MCBBSPoster
@@ -360,6 +361,55 @@ class TestPostNewsFile:
                 no_image=True, attach_json=False,
             )
 
+        assert not (tmp_path / ".mcbbs_posts.json").exists()
+
+    def test_intent_is_persisted_before_post(self, tmp_path):
+        txt_path = tmp_path / "news_x.txt"
+        txt_path.write_text("正文", encoding="utf-8")
+        json_path = tmp_path / "news_x.json"
+        json_path.write_text(json.dumps({"title": "Minecraft 26.4 快照 9"}), encoding="utf-8")
+        poster_obj = _make_poster(
+            FakeResponse("<script>window.location.href ='thread-7400-1-1.html';</script>")
+        )
+        captured = {}
+        original_post = poster_obj.session.post
+
+        def checking_post(url, **kwargs):
+            if "topicsubmit=yes" in url:
+                record = json.loads(
+                    (tmp_path / ".mcbbs_posts.json").read_text(encoding="utf-8")
+                )["news_x"]
+                captured.update(record)
+            return original_post(url, **kwargs)
+
+        poster_obj.session.post = checking_post
+
+        poster_obj.post_news_file(
+            "news_x", str(txt_path), str(json_path), str(tmp_path),
+            no_image=True, attach_json=False,
+        )
+
+        assert captured["state"] == "unknown"
+        assert captured["username"] == "newspaper"
+        assert captured["forum_fid"] == 45
+
+    def test_intent_write_failure_prevents_post(self, tmp_path, monkeypatch):
+        txt_path = tmp_path / "news_x.txt"
+        txt_path.write_text("正文", encoding="utf-8")
+        json_path = tmp_path / "news_x.json"
+        json_path.write_text(json.dumps({"title": "Minecraft 26.4 快照 9"}), encoding="utf-8")
+        poster_obj = _make_poster(
+            FakeResponse("<script>window.location.href ='thread-7400-1-1.html';</script>")
+        )
+        monkeypatch.setattr(mcbbs_poster, "record_unknown_post_identity", lambda *a, **k: False)
+
+        with pytest.raises(RuntimeError, match="无法持久化发帖意图"):
+            poster_obj.post_news_file(
+                "news_x", str(txt_path), str(json_path), str(tmp_path),
+                no_image=True, attach_json=False,
+            )
+
+        assert all(call[0] != "POST" for call in poster_obj.session.calls)
         assert not (tmp_path / ".mcbbs_posts.json").exists()
 
 

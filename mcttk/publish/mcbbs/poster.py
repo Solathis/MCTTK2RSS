@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 
 import requests
 
@@ -14,6 +15,7 @@ from mcttk.publish.mcbbs.forum import find_new_thread_tid_by_title, find_thread_
 from mcttk.publish.mcbbs.highlight import HighlightMixin
 from mcttk.publish.mcbbs.identity import (
     TID_SOURCE_LOOKUP,
+    clear_unknown_post_identity,
     record_post_identity,
     record_unknown_post_identity,
 )
@@ -142,7 +144,8 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         return aid
 
     def post_thread(self, title: str, message: str,
-                    attachment_ids: list = None, sortid: int = None) -> PostResult:
+                    attachment_ids: list = None, sortid: int = None,
+                    before_submit: Callable[[set[int] | None], None] | None = None) -> PostResult:
         """发帖，返回 PostResult（帖子地址、帖子 ID、是否需审核）"""
         if not self.session:
             raise RuntimeError("未登录，请先调用 login()")
@@ -187,6 +190,9 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         existing_tids = find_thread_tids_by_title(self, title)
         if existing_tids is None:
             log_warning("    ⚠ 无法读取「我的帖子」快照，发帖结果不明时不会自动认领")
+        # 调用方在真正 POST 前落盘「可能已发出」的意图；保存失败必须阻止提交
+        if before_submit is not None:
+            before_submit(existing_tids)
         self.session.headers.update({"Referer": newthread_url})
         try:
             r = self.session.post(
@@ -321,14 +327,33 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
             log_warning(f"    ⚠ 警告: 未找到分类 {module_type} 的 sortid 配置")
 
         try:
+            intent_saved = False
+
+            def _persist_intent(existing_tids: set[int] | None) -> None:
+                nonlocal intent_saved
+                if not record_unknown_post_identity(
+                    news_dir, stem, title=title, base_url=self.base_url,
+                    error="发帖请求已发出，结果尚未确认", existing_tids=existing_tids,
+                    username=self.username, forum_fid=self.forum_fid,
+                ):
+                    raise RuntimeError("无法持久化发帖意图，已取消提交")
+                intent_saved = True
+
             result = self.post_thread(title, message,
-                                      attachment_ids=attachment_ids, sortid=sortid)
+                                      attachment_ids=attachment_ids, sortid=sortid,
+                                      before_submit=_persist_intent)
         except PostResultUnknown as e:
-            # 必须先把「可能已发出」落盘，下一轮才会先回查而不是直接重发。
+            # 预置记录已在 POST 前落盘；这里补上错误详情，写失败也仍有预置记录拦截重发
             record_unknown_post_identity(
                 news_dir, stem, title=title, base_url=self.base_url, error=str(e),
                 existing_tids=getattr(e, "existing_tids", None),
+                username=self.username, forum_fid=self.forum_fid,
             )
+            raise
+        except (requests.HTTPError, RuntimeError):
+            # 明确拒绝（4xx / 站点错误页）确定没有建帖：清掉本次预置记录，允许后续正常重试
+            if intent_saved:
+                clear_unknown_post_identity(news_dir, stem)
             raise
         # 通知所需的帖子身份与高亮开关无关，必须在补高亮登记之前独立落盘
         record_post_identity(

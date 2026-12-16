@@ -110,7 +110,10 @@ def enqueue_mcbbs_notification(config: dict, stem: str, json_path: str, url: str
     """MCBBS 发帖成功后登记到待推送队列；与同 stem 的 B站条目合并。"""
     timestamp = int(time.time() if now is None else now)
     if not is_enabled(config):
-        _record_ledger_platforms(config, stem, ["mcbbs"], "notify_disabled", now=timestamp)
+        if not _record_ledger_platforms(
+            config, stem, ["mcbbs"], "notify_disabled", now=timestamp,
+        ):
+            log_warning("[通知] 无法写入关闭期抑制记录，后续回查可能重新登记: %s", stem)
         return False
     meta = _read_meta(json_path)
     if meta is None:
@@ -162,22 +165,33 @@ def enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: 
     timestamp = int(time.time() if now is None else now)
     if not is_enabled(config):
         if outcome.get("ok"):
-            _record_ledger_platforms(config, stem, ["bili"], "notify_disabled", now=timestamp)
+            recorded = _record_ledger_platforms(
+                config, stem, ["bili"], "notify_disabled", now=timestamp,
+            )
+            if not recorded:
+                log_warning("[通知] 无法写入关闭期抑制记录，后续回查可能重新登记: %s", stem)
         return False
     if not outcome.get("ok"):
         return False
     if str(outcome.get("submit_mode") or "") == "draft":
-        _record_ledger_platforms(config, stem, ["bili"], "draft", now=timestamp)
+        if not _record_ledger_platforms(config, stem, ["bili"], "draft", now=timestamp):
+            log_warning("[通知] 无法写入草稿抑制记录: %s", stem)
         return False
     if outcome.get("identity_confirmed") is not True:
         log_warning("[通知] 投稿结果未确认稿件身份（可能来自回查推断或响应缺编号），未登记推送: %s", stem)
-        _record_ledger_platforms(config, stem, ["bili"], "identity_unconfirmed", now=timestamp)
+        if not _record_ledger_platforms(
+            config, stem, ["bili"], "identity_unconfirmed", now=timestamp,
+        ):
+            log_warning("[通知] 无法写入未确认身份抑制记录: %s", stem)
         return False
     cv_id = outcome.get("cv_id")
     url = str(outcome.get("url") or "")
     if not cv_id and not url:
         log_warning("[通知] 投稿结果缺少稿件编号与链接，无法确认身份，未登记推送: %s", stem)
-        _record_ledger_platforms(config, stem, ["bili"], "no_identity", now=timestamp)
+        if not _record_ledger_platforms(
+            config, stem, ["bili"], "no_identity", now=timestamp,
+        ):
+            log_warning("[通知] 无法写入无身份抑制记录: %s", stem)
         return False
 
     title = str(outcome.get("title") or "").strip()
@@ -526,6 +540,11 @@ def recheck_pending(config: dict, *, poster=None, mcbbs_poster=None) -> dict:
                     mcbbs_status = "unknown"
 
         if bili_status == "rejected":
+            if not _record_ledger_platforms(config, stem, ["bili"], "rejected", now=now):
+                log_warning("[通知] B站拒绝状态写入账本失败，保留条目下一轮重试: %s", stem)
+                if changed and _still_current(save_dir, stem, original):
+                    updated[stem] = entry
+                continue
             if mcbbs_platform is not None:
                 log_warning("[通知] B站稿件未通过或已删除，继续等待 MCBBS 结果: %s", stem)
                 # 去掉被拒平台的快照和链接：不能拿未过审版本的文案放行 MCBBS
@@ -534,11 +553,9 @@ def recheck_pending(config: dict, *, poster=None, mcbbs_poster=None) -> dict:
                 platforms.pop("bili", None)
                 entry["platforms"] = platforms
                 changed = True
-                _record_ledger_platforms(config, stem, ["bili"], "rejected", now=now)
                 bili_platform = None
                 bili_url = ""
             else:
-                _record_ledger_platforms(config, stem, ["bili"], "rejected", now=now)
                 if _still_current(save_dir, stem, original):
                     resolved.add(stem)
                     result["dropped"] += 1
@@ -553,7 +570,11 @@ def recheck_pending(config: dict, *, poster=None, mcbbs_poster=None) -> dict:
             platforms = sorted(entry.get("platforms") or {})
             log_warning("[通知] 待推送条目超过 %d 小时仍未确认，移出队列: %s",
                         max_age_hours, stem)
-            _record_ledger_platforms(config, stem, platforms, "expired", now=now)
+            if not _record_ledger_platforms(config, stem, platforms, "expired", now=now):
+                log_warning("[通知] 过期状态写入账本失败，保留条目下一轮重试: %s", stem)
+                if changed and _still_current(save_dir, stem, original):
+                    updated[stem] = entry
+                continue
             if _still_current(save_dir, stem, original):
                 resolved.add(stem)
                 result["dropped"] += 1

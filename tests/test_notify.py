@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import mcttk.notify as notify
+import mcttk.notify.recheck as recheck
 from mcttk.publish.bili import poster as bili_poster
 
 
@@ -515,7 +516,7 @@ class TestRecheck:
             )
             return ok
 
-        monkeypatch.setattr(notify, "write_inbox", write_and_enqueue)
+        monkeypatch.setattr(recheck, "write_inbox", write_and_enqueue)
         result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
 
         assert result["queued"] == 1
@@ -617,7 +618,7 @@ class TestRecheck:
 
     def test_inbox_write_failure_keeps_pending(self, tmp_path, monkeypatch):
         config = self._queue(tmp_path)
-        monkeypatch.setattr(notify, "write_inbox", lambda *_args, **_kwargs: False)
+        monkeypatch.setattr(recheck, "write_inbox", lambda *_args, **_kwargs: False)
         result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
         assert result["pending"] == 1
         assert set(_pending(tmp_path)) == {"news_a"}
@@ -628,7 +629,7 @@ class TestRecheck:
         inbox.mkdir(parents=True)
         target = inbox / "news_a.txt"
         target.write_text("旧内容", encoding="utf-8")
-        monkeypatch.setattr(notify.os.path, "islink", lambda path: str(path) == str(target))
+        monkeypatch.setattr("os.path.islink", lambda path: str(path) == str(target))
         assert notify.write_inbox(str(inbox), "news_a", "新内容") is False
         assert target.read_text(encoding="utf-8") == "旧内容"
 
@@ -660,7 +661,7 @@ class TestRecheckMcbbs:
                 calls.append((base_url, tid))
             return SimpleNamespace(visible=visible, forum_fid=None, crumb="")
 
-        monkeypatch.setattr(notify, "probe_thread", fake)
+        monkeypatch.setattr(recheck, "probe_thread", fake)
 
     def test_visible_mcbbs_writes_inbox_and_clears_pending(self, tmp_path, monkeypatch):
         config = self._queue(tmp_path)
@@ -700,7 +701,7 @@ class TestRecheckMcbbs:
         def boom(_cfg):
             raise AssertionError("只有 MCBBS 条目时不该读取 B站 cookie")
 
-        monkeypatch.setattr(notify, "load_cookies", boom)
+        monkeypatch.setattr(recheck, "load_cookies", boom)
         config = self._queue(tmp_path)
         self._probe(monkeypatch, True)
 
@@ -897,8 +898,8 @@ class TestRecheckMcbbs:
         calls = []
         self._probe(monkeypatch, False, calls)
         values = iter([0.0, 0.0, 0.0, 5.0, 11.0, 11.0, 11.0])
-        monkeypatch.setattr(notify, "_MCBBS_PROBE_BUDGET_SECONDS", 10.0)
-        monkeypatch.setattr(notify.time, "monotonic", lambda: next(values, 11.0))
+        monkeypatch.setattr(recheck, "_MCBBS_PROBE_BUDGET_SECONDS", 10.0)
+        monkeypatch.setattr(recheck.time, "monotonic", lambda: next(values, 11.0))
 
         result = notify.recheck_pending(config)
 
@@ -960,7 +961,7 @@ class TestRecheckMcbbs:
         def boom(_cfg):
             raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
 
-        monkeypatch.setattr(notify, "load_cookies", boom)
+        monkeypatch.setattr(recheck, "load_cookies", boom)
         self._probe(monkeypatch, True)
 
         result = notify.recheck_pending(config)

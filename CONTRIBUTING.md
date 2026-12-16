@@ -68,7 +68,11 @@ MCTTK/
 │   ├── __main__.py            # python -m mcttk
 │   ├── cli.py                 # 编排器与 CLI
 │   ├── scheduler.py           # 定时调度器（默认每小时运行一次）
-│   ├── notify.py              # pushrelay 通知：队列、账本与回查
+│   ├── notify/                # pushrelay 通知
+│   │   ├── config.py          # 开关、目录与摘要配置
+│   │   ├── store.py           # 待推送队列、交付账本与进程间锁
+│   │   ├── delivery.py        # 推送文本、inbox 写入与平台链接选择
+│   │   └── recheck.py         # 发帖登记、漏登记恢复与审核回查
 │   ├── core/
 │   │   ├── config.py           # DEFAULT_CONFIG、深度合并、配置加载与懒加载
 │   │   ├── glossary.py         # 词表加载、术语匹配、注入提示与译名校验
@@ -193,7 +197,7 @@ MCTTK/
 ### 布局与依赖方向
 
 - 全部代码收在 `mcttk/` 包里，根目录只留 `main.py` 入口；按领域分为 `core/`（日志与工具）、
-  `news/`（抓取与转换）、`publish/`（MCBBS / B站）、`notify.py`（通知）与 `tools/`（辅助脚本）。
+`news/`（抓取与转换）、`publish/`（MCBBS / B站）、`notify/`（通知）与 `tools/`（辅助脚本）。
 - 依赖方向单一：`cli` → `news` / `publish` / `notify` → `core`。反向导入（例如 `news` 里
   import `cli`）一律禁止。
 - 新增公共逻辑先看 `mcttk/core/utils.py` 是否已有；同一段逻辑出现第二次就抽出去。
@@ -347,7 +351,7 @@ python -m mcttk.news.converter news.json --markdown-only
   - `find_recent_article(title)` — 只读回查创作中心稿件列表（标题 + 最近 15 分钟），
     发布接口报错时用来判断「稿件到底生成没有」：`create/opus` 会先建稿件再回结果，
     实测返回 `-504` 时稿件已经进待审核
-  - `list_articles()` — 读取创作中心稿件列表，供 `mcttk/notify.py` 回查审核状态与对外地址
+- `list_articles()` — 读取创作中心稿件列表，供 `mcttk/notify/recheck.py` 回查审核状态与对外地址
   - `upload_bfs_image(data)` / `rehost_opus_images(paragraphs)` — 段模型正文图片上传（带宽高体积）
   - `post_news_file(stem, json, content_path, cover_path)` — 单篇完整投稿，按 `renderer` 分派
 - `load_cookies(cfg)` — 取登录凭据：环境变量优先于 `config/bili_cookies.json`

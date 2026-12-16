@@ -17,7 +17,9 @@ def _write_atomic(path: str, content: str) -> None:
     进程被打断会留下半截 .txt，补发时就会把截断的正文发出去。
     """
     directory = os.path.dirname(os.path.abspath(path))
-    fd, tmp_path = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=directory)
+    # 前缀必须是短的固定值：把完整目标文件名塞进临时文件名前缀，会在 NAME_MAX=255
+    # 的文件系统上把合法的长输出文件名挤出 ENAMETOOLONG
+    fd, tmp_path = tempfile.mkstemp(prefix=".mcttk-", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             f.write(content)

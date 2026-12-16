@@ -1,4 +1,6 @@
 """test_converter_atomic.py — 转换产物原子落盘（避免半截 .txt 被补发）"""
+import os
+
 import pytest
 
 import mcttk.news.converter as converter
@@ -42,6 +44,14 @@ class TestWriteAtomic:
             _save("新内容", str(path))
 
         assert path.read_text(encoding="utf-8") == "旧内容"
+
+    @pytest.mark.skipif(os.name != "posix", reason="NAME_MAX 是 POSIX 文件系统的限制")
+    def test_long_output_basename_is_supported(self, tmp_path):
+        path = tmp_path / ("n" * 246 + ".txt")  # 250 字节，已是合法文件名
+
+        _save("内容", str(path))
+
+        assert path.read_text(encoding="utf-8") == "内容"
 
 
 class TestMarkdownFailure:

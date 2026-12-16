@@ -23,7 +23,12 @@ from mcttk.core.log_setup import (
     setup_logging,
 )
 from mcttk.core.utils import CONFIG_DIR, PROJECT_ROOT, load_dotenv
-from mcttk.pipeline.bili import _bili_config_summary, run_post_bili, run_post_only_bili
+from mcttk.pipeline.bili import (
+    _bili_config_summary,
+    _has_pending_bili_retries,
+    run_post_bili,
+    run_post_only_bili,
+)
 from mcttk.pipeline.mcbbs import (
     _has_pending_mcbbs_highlights,
     _has_unposted_mcbbs,
@@ -245,7 +250,11 @@ def main():
             # 帖子高亮都在等下一轮，不靠新文章触发
             has_mcbbs_work = (_has_unposted_mcbbs(config)
                               or _has_pending_mcbbs_highlights(config))
-            can_backfill = publish_target in ("all", "mcbbs") and has_mcbbs_work
+            has_bili_work = _has_pending_bili_retries(config)
+            can_backfill = (
+                (publish_target in ("all", "mcbbs") and has_mcbbs_work)
+                or (publish_target in ("all", "bilibili") and has_bili_work)
+            )
 
             if publish_target == "none":
                 if processed:

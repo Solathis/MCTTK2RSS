@@ -4,9 +4,11 @@
 """
 import json
 import os
+import sys
 
 import pytest
 
+import mcttk.cli as cli
 import mcttk.pipeline.bili as main
 from mcttk.publish.bili import poster as bili_poster
 
@@ -526,6 +528,63 @@ class TestRunPostBili:
         )
 
         assert result["success"] == 1
+
+
+class TestPendingBiliRetries:
+    def test_only_retry_state_is_auto_resumed(self, save_dir):
+        _write_article(save_dir, "news_a")
+        config = _make_config(save_dir)
+        (save_dir / ".bili_failures.json").write_text(
+            json.dumps({"news_a": {"attempts": 1, "state": "retry"}}), encoding="utf-8",
+        )
+        assert main._has_pending_bili_retries(config) is True
+
+        for state in ("unknown", "gave_up"):
+            (save_dir / ".bili_failures.json").write_text(
+                json.dumps({"news_a": {"attempts": 1, "state": state}}), encoding="utf-8",
+            )
+            assert main._has_pending_bili_retries(config) is False
+
+        (save_dir / ".bili_failures.json").write_text(
+            json.dumps({"news_a": {"attempts": 1, "state": "retry"}}), encoding="utf-8",
+        )
+        assert main._has_pending_bili_retries(_make_config(save_dir, enabled=False)) is False
+
+
+class TestCliBiliDispatch:
+    def _run_cli(self, monkeypatch, config, argv):
+        monkeypatch.setattr(cli, "setup_logging", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "load_main_config", lambda: config)
+        monkeypatch.setattr(cli, "_log_config_summary", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "_log_runtime_selfcheck", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "_should_run_notify_recheck", lambda args: False)
+        monkeypatch.setattr(cli, "log_section", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "log_info", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "log_warning", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "log_error", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "elapsed_since", lambda *a, **k: "0s")
+        monkeypatch.setattr(cli, "load_dotenv", lambda *a, **k: None)
+        monkeypatch.setattr(cli.io, "TextIOWrapper", lambda *a, **k: sys.stdout)
+        monkeypatch.setattr(cli, "run_scrape", lambda *a, **k: [])
+        monkeypatch.setattr(sys, "argv", ["mcttk", *argv])
+        return cli.main()
+
+    def test_retry_queue_triggers_publish_without_new_articles(self, save_dir, monkeypatch):
+        """没有新文章、MCBBS 也没有待办时，B站 retry 队列仍要能通过 CLI 自动补投。"""
+        _write_article(save_dir, "news_a")
+        (save_dir / ".posted_bili.json").write_text("[]", encoding="utf-8")
+        (save_dir / ".bili_failures.json").write_text(json.dumps({
+            "news_a": {"attempts": 1, "state": "retry", "last_error": "code=-400", "updated_at": 1},
+        }), encoding="utf-8")
+        config = _make_config(save_dir)
+        config["openai_compat"] = {"api_key": "test", "host": "api.test"}
+        FakeBiliPoster.default_outcomes = [LIVE]
+
+        self._run_cli(monkeypatch, config, ["--publish", "bilibili"])
+
+        assert FakeBiliPoster.instances
+        assert FakeBiliPoster.instances[0].posted_stems == ["news_a"]
+        assert _state(save_dir) == {"news_a"}
 
 
 # ── run_post_only_bili ───────────────────────────────

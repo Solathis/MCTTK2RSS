@@ -176,6 +176,16 @@ def _bili_unknown_stems(save_dir: str) -> set:
     }
 
 
+def _has_pending_bili_retries(config: dict) -> bool:
+    """没有新文章时是否还有可自动补投的 B站运行期失败记录。
+
+    只认 retry：unknown 需要人工核对，gave_up 已超过尝试上限，都不能被 CLI 自动捡起。
+    """
+    if not (config.get("bilibili") or {}).get("enabled", False):
+        return False
+    return bool(_bili_failure_items(config["output"]["save_dir"], "retry"))
+
+
 def _bili_renderer(config: dict) -> str:
     """专栏正文模型：html（老接口）| opus（新版编辑器段模型）。取值非法时按 html 处理。"""
     return normalize_renderer((config.get("bilibili") or {}).get("renderer"))

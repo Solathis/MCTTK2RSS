@@ -9,7 +9,7 @@ from urllib.parse import quote, unquote
 import requests
 
 from mcttk.core.log_setup import current_log_path, log_debug, log_info, log_warning
-from mcttk.core.utils import PROJECT_ROOT
+from mcttk.core.utils import PROJECT_ROOT, http_verify
 from mcttk.publish.mcbbs.config import DEFAULT_LOGIN_RETRY, LOGIN_TIMEOUT, UA
 
 # 验证码 idhash 在页面上的写法：标准模板是 updateseccode('hash', 'modid')，
@@ -336,13 +336,19 @@ def _login_with_captcha(session, base_url, username, password, captcha_answer, r
     raise LoginRetryable("验证码识别率过低，请检查 captcha.png 后手动重试")
 
 
-def _make_session() -> requests.Session:
+def _make_session(http_config: dict | None = None) -> requests.Session:
+    http_config = http_config or {}
     s = requests.Session()
     s.headers.update({
-        "User-Agent": UA,
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "User-Agent": http_config.get("user_agent") or UA,
+        "Accept": http_config.get("accept")
+        or "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     })
+    s.verify = http_verify(http_config)
+    proxies = {key: value for key, value in (http_config.get("proxies") or {}).items() if value}
+    if proxies:
+        s.proxies.update(proxies)
     return s
 
 
@@ -404,7 +410,7 @@ class LoginMixin:
 
     def _login_once(self) -> bool:
         """走一遍完整登录流程（新建会话）；失败时抛可重试/不可重试的登录错误。"""
-        self.session = _make_session()
+        self.session = _make_session(getattr(self, "http_config", None))
 
         r = self.session.get(f"{self.base_url}/member.php?mod=logging&action=login",
                              timeout=LOGIN_TIMEOUT)

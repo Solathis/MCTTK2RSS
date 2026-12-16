@@ -110,7 +110,7 @@ class TestLoginRetry:
                 ("GET", "forum.php", FakeResponse(_forum_page())),
             ]),
         ]
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: sessions.pop(0))
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: sessions.pop(0))
 
         p = _make_poster(max_attempts=2)
         assert p.login() is True
@@ -121,7 +121,7 @@ class TestLoginRetry:
             ScriptedSession([("GET", "action=login", FakeResponse("<html>请稍后访问</html>"))]),
             ScriptedSession([("GET", "action=login", FakeResponse("<html>请稍后访问</html>"))]),
         ]
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: sessions.pop(0))
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: sessions.pop(0))
 
         p = _make_poster(max_attempts=2)
         with pytest.raises(LoginRetryable, match="formhash"):
@@ -133,7 +133,7 @@ class TestLoginRetry:
             ("GET", "action=login", FakeResponse(_login_page())),
             ("POST", "loginsubmit=yes", FakeResponse('<div id="messagetext">密码错误</div>')),
         ])
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: session)
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: session)
 
         p = _make_poster(max_attempts=3)
         with pytest.raises(LoginRejected, match="密码错误"):
@@ -153,7 +153,7 @@ class TestLoginRetry:
                 ("GET", "forum.php", FakeResponse(_forum_page())),
             ]),
         ]
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: sessions.pop(0))
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: sessions.pop(0))
 
         assert _make_poster(max_attempts=2).login() is True
         assert sessions == []
@@ -164,11 +164,36 @@ class TestLoginRetry:
             ("POST", "loginsubmit=yes", FakeResponse("欢迎您回来")),
             ("GET", "forum.php", FakeResponse(_forum_page())),
         ])
-        monkeypatch.setattr(mcbbs_login, "_make_session", lambda: session)
+        monkeypatch.setattr(mcbbs_login, "_make_session", lambda *_a, **_k: session)
 
         assert _make_poster().login() is True
         assert session.calls
         assert all(kwargs.get("timeout") == LOGIN_TIMEOUT for _, _, kwargs in session.calls)
+
+
+class TestHttpConfig:
+    def test_session_inherits_proxy_verify_and_user_agent(self):
+        session = mcbbs_login._make_session({
+            "proxies": {"http": "", "https": "http://proxy.example:8080"},
+            "ca_bundle": "C:/certs/corp-ca.pem",
+            "user_agent": "MCTTK test agent",
+        })
+
+        assert session.proxies["https"] == "http://proxy.example:8080"
+        assert session.verify == "C:/certs/corp-ca.pem"
+        assert session.headers["User-Agent"] == "MCTTK test agent"
+
+    def test_load_poster_config_passes_http_section(self, tmp_path):
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps({
+            "mcbbs": {"username": "user", "password": "secret"},
+            "http": {"proxies": {"https": "http://proxy.example:8080"}, "verify_ssl": False},
+        }), encoding="utf-8")
+
+        cfg = load_poster_config(str(path))
+
+        assert cfg["http"]["proxies"]["https"] == "http://proxy.example:8080"
+        assert MCBBSPoster(cfg).http_config["verify_ssl"] is False
 
 
 class TestCaptchaLogin:
@@ -202,7 +227,7 @@ class TestCaptchaLogin:
         ])
         clients = []
 
-        def make_session():
+        def make_session(*_a, **_k):
             clients.append(session)
             return session
 

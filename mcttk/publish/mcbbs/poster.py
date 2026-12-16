@@ -43,6 +43,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         self.sortid_map = config.get("sortid_map", {})
         self.login_retry = dict(config.get("login_retry") or {})
         self.highlight = _merge_highlight(config.get("highlight"))
+        self.http_config = config.get("http") or {}
         self.session = None
         self.formhash = None
 

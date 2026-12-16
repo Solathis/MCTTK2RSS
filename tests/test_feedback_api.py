@@ -197,6 +197,17 @@ class TestApiPath:
 
 
 class TestHtmlFallback:
+    def test_fetch_page_uses_configured_proxy(self, monkeypatch):
+        session = _install(monkeypatch, [("/hc/en-us/categories/kb", FakeResponse(200, text=KB_HTML))])
+        config = _cfg(use_api=False)
+        config["http"]["proxies"] = {"http": "", "https": "http://proxy.example:8080"}
+
+        feedback.FeedbackScraper(config).get_latest_articles()
+
+        assert session.calls
+        assert all(call.get("proxies") == {"https": "http://proxy.example:8080"}
+                   for call in session.calls)
+
     def test_api_403_falls_back_to_kb_page(self, monkeypatch):
         session = _install(
             monkeypatch,

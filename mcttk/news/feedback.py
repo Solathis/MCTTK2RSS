@@ -127,6 +127,9 @@ class FeedbackScraper:
         self.ca_bundle = http_config.get('ca_bundle') or ''
         self.verify_ssl = http_config.get('verify_ssl', True)
         self.verify = http_verify(http_config)
+        self.proxies = {
+            key: value for key, value in (http_config.get("proxies") or {}).items() if value
+        } or None
 
     def fetch_page(self, url, referer=None, max_retries=3):
         full_url = urljoin(self.base_url, url)
@@ -148,7 +151,7 @@ class FeedbackScraper:
                 response = self.session.get(
                     full_url, headers=headers,
                     timeout=self.timeout, impersonate="chrome",
-                    verify=self.verify
+                    verify=self.verify, proxies=self.proxies
                 )
 
                 # 记录响应详情

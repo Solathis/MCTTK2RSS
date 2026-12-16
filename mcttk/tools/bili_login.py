@@ -30,6 +30,7 @@ PROJECT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_DIR))
 
 from mcttk.core.log_setup import log_error, log_info, setup_logging  # noqa: E402
+from mcttk.core.utils import http_verify  # noqa: E402
 from mcttk.publish.bili.poster import (  # noqa: E402
     NAV_URL,
     BiliError,
@@ -313,7 +314,7 @@ def main() -> int:
     bili_config, http_config = load_bili_config(args.config)
     out_path = Path(args.out) if args.out else _default_cookie_path(bili_config)
     request_timeout = int(http_config.get("timeout") or 30)
-    verify = http_config.get("verify_ssl", True)
+    verify = http_verify(http_config)
 
     log_info("[登录] 目标文件: %s", out_path)
     session = build_session(http_config)

@@ -115,6 +115,8 @@ def build_poster_config(full_config: dict | None) -> dict:
             cfg["highlight"] = _merge_highlight(mcbbs.get("highlight"))
         cfg["notify"] = full_config.get("notify") or {}
         cfg["output"] = full_config.get("output") or {}
+        http_cfg = full_config.get("http")
+        cfg["http"] = http_cfg if isinstance(http_cfg, dict) else {}
         # 登录重试参数在顶层 retry 段（与 retry.translation / retry.download 并列）
         login_retry = (full_config.get("retry") or {}).get("login") or {}
         for key in DEFAULT_LOGIN_RETRY:

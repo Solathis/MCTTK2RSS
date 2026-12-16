@@ -1072,6 +1072,28 @@ class TestPublishRecovery:
         assert result["ok"] is False
         assert "-504" in result["error"]
 
+    def test_same_title_created_before_submit_is_not_claimed(self, cookies, tmp_path):
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(ctime=int(time.time()) - 120)),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is False
+
+    def test_multiple_recent_same_title_articles_are_ambiguous(self, cookies, tmp_path):
+        session = FakeSession(
+            FakeResponse({"code": 0, "data": {"article_id": 7}}),
+            err(-504, "-504"),
+            _article_list(_article(article_id=11), _article(article_id=12)),
+        )
+
+        result = self._post_opus_with(session, tmp_path)
+
+        assert result["ok"] is False
+
     def test_different_title_not_matched(self, cookies, tmp_path):
         session = FakeSession(
             FakeResponse({"code": 0, "data": {"article_id": 7}}),

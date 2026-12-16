@@ -832,7 +832,8 @@ class BilibiliPoster:
                 break
         return items
 
-    def find_recent_article(self, title: str, *, within_seconds: int = PUBLISH_VERIFY_WINDOW) -> dict | None:
+    def find_recent_article(self, title: str, *, within_seconds: int = PUBLISH_VERIFY_WINDOW,
+                            not_before: int | None = None) -> dict | None:
         """在创作中心稿件列表里找刚生成的同名稿件，返回 {id,state,state_desc,url}。
 
         按「标题 + 创建时间窗」匹配：出错时拿不到稿件号，只能靠这两样认。列表按发布时间
@@ -845,6 +846,7 @@ class BilibiliPoster:
             return None
         articles = self._fetch_article_page(1)
         now = int(time.time())
+        matches = []
         for article in articles:
             if str(article.get("title") or "").strip() != wanted:
                 continue
@@ -855,16 +857,22 @@ class BilibiliPoster:
                 continue
             if created > now + _CLOCK_SKEW_SECONDS or now - created > within_seconds:
                 continue
+            if not_before is not None and created < not_before - 5:
+                continue
             state = _to_int(article.get("state"))
-            return {
+            matches.append({
                 "id": _to_int(article.get("id")),
                 "state": state,
                 "state_desc": STATE_TEXT.get(state, "未知" if state is None else str(state)),
                 "url": _article_url(article),
-            }
-        return None
+            })
+        if len(matches) > 1:
+            log_warning("[B站] 回查发现 %d 个同名新稿件，无法确认是哪一篇: %s",
+                        len(matches), title)
+            return None
+        return matches[0] if matches else None
 
-    def _recover_publish(self, title: str) -> dict | None:
+    def _recover_publish(self, title: str, *, not_before: int | None = None) -> dict | None:
         """发布接口报错后回查：只有确实生成、且状态是「已发布 / 待审核」才算成功。
 
         创作中心的列表比发布接口慢一拍，所以查不到时间隔几秒再查，最多
@@ -874,7 +882,7 @@ class BilibiliPoster:
         """
         for attempt in range(1, PUBLISH_VERIFY_ATTEMPTS + 1):
             try:
-                found = self.find_recent_article(title)
+                found = self.find_recent_article(title, not_before=not_before)
             except BiliError as e:
                 log_warning("[B站] 回查稿件列表失败，按发布失败处理: %s", e)
                 return None
@@ -941,11 +949,12 @@ class BilibiliPoster:
             return result
 
         try:
+            submit_started = int(time.time())
             submitted = self.submit(draft, title, content, summary, cover_url)
         except (BiliError, requests.RequestException) as e:
             # 传输异常（读超时、连接被重置）与业务错误一样：请求可能已经到达服务端，
             # 稿件也许已经生成，必须回查一次再判失败，否则下次 --post-only 会重发一篇
-            recovered = self._recover_publish(title)
+            recovered = self._recover_publish(title, not_before=submit_started)
             if recovered:
                 self._apply_recovered(result, recovered, e, "提交投稿")
                 return result
@@ -1231,10 +1240,11 @@ class BilibiliPoster:
             return result
 
         try:
+            publish_started = int(time.time())
             published = self.publish_opus(draft, title, paragraphs, cover_url=cover_url)
         except (BiliError, requests.RequestException) as e:
             # 与老接口同一条：传输异常也要回查（-504 / 读超时都可能已经建好并发布）
-            recovered = self._recover_publish(title)
+            recovered = self._recover_publish(title, not_before=publish_started)
             if recovered:
                 self._apply_recovered(result, recovered, e, "发布段模型稿件")
                 return result

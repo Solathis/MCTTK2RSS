@@ -1,9 +1,11 @@
 """mcttk/news/scraper.py — Minecraft 官方 API、版本清单与文章页面解析。"""
 
+import contextlib
 import hashlib
 import json
 import os
 import re
+import tempfile
 import time
 from datetime import datetime
 from urllib.parse import urljoin
@@ -21,7 +23,7 @@ from mcttk.core.log_setup import (
     log_info,
     log_warning,
 )
-from mcttk.core.utils import classify_article_type, http_verify
+from mcttk.core.utils import classify_article_type, http_verify, save_json_atomic
 from mcttk.news.parser import extract_blocks_in_order
 from mcttk.news.translator import (
     all_translatable_blocks_failed,
@@ -444,6 +446,8 @@ def download_header_image(image_url, save_path, config=None):
     max_retries = int(cfg.get("retry", {}).get("download", {}).get("max_retries", 3))
     download_started = time.monotonic()
     for attempt in range(max_retries + 1):
+        response = None
+        tmp_path = None
         try:
             if attempt > 0:
                 log_warning("[下载] 头图第 %d/%d 次重试...", attempt, max_retries)
@@ -454,10 +458,15 @@ def download_header_image(image_url, save_path, config=None):
                 proxies=proxies, stream=True
             )
             response.raise_for_status()
-            with open(save_path, "wb") as f:
+            directory = os.path.dirname(os.path.abspath(save_path))
+            os.makedirs(directory, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(prefix=".header-", suffix=".tmp", dir=directory)
+            with os.fdopen(fd, "wb") as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     if chunk:
                         f.write(chunk)
+            os.replace(tmp_path, save_path)
+            tmp_path = None
             log_info("[下载] 头图已保存: %s（%s，用时 %s）",
                      save_path, human_size(os.path.getsize(save_path)), elapsed_since(download_started))
             return True
@@ -466,6 +475,14 @@ def download_header_image(image_url, save_path, config=None):
                         attempt + 1, max_retries + 1, e)
             if attempt < max_retries:
                 time.sleep(attempt * 2 + 2)
+        finally:
+            if response is not None:
+                close = getattr(response, "close", None)
+                if callable(close):
+                    close()
+            if tmp_path:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp_path)
     log_error("[下载] 头图下载放弃（共尝试 %d 次）: %s", max_retries + 1, image_url)
     return False
 
@@ -519,8 +536,10 @@ def save_article_json(data: dict, save_dir: str = None, config=None) -> str:
 
     file_path = os.path.join(save_dir, f"news_{safe_title}_{timestamp}.json")
 
-    # 避免文件冲突：如果已存在同名文件，加序号
-    if os.path.exists(file_path):
+    # 避免文件冲突：已经存在的同名文件如果是同一篇文章（URL 相同），说明上次处理
+    # 在转换/写状态前失败，重试应复用同一个 stem，而不是再生成 _2 导致双发；
+    # 只有不同文章才加序号。
+    if os.path.exists(file_path) and not _same_article_url(file_path, data.get("url")):
         base, ext = os.path.splitext(file_path)
         counter = 2
         while os.path.exists(f"{base}_{counter}{ext}"):
@@ -528,8 +547,7 @@ def save_article_json(data: dict, save_dir: str = None, config=None) -> str:
         file_path = f"{base}_{counter}{ext}"
 
     try:
-        with open(file_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        save_json_atomic(file_path, data, ".article-json-")
         log_info("[保存] JSON 已写入: %s（%s，%d 块）",
                  file_path, human_size(os.path.getsize(file_path)), len(data.get("blocks") or []))
     except OSError as e:
@@ -537,6 +555,19 @@ def save_article_json(data: dict, save_dir: str = None, config=None) -> str:
         return None
 
     return file_path
+
+
+def _same_article_url(file_path: str, url) -> bool:
+    """已存在的 JSON 是否是同一篇（同一来源 URL）；读不出来按「不是」处理。"""
+    wanted = str(url or "").strip()
+    if not wanted:
+        return False
+    try:
+        with open(file_path, encoding="utf-8") as f:
+            existing = json.load(f)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return False
+    return isinstance(existing, dict) and str(existing.get("url") or "").strip() == wanted
 
 
 # ── 高级处理 ─────────────────────────────────────────

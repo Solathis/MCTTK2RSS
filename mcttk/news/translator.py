@@ -376,6 +376,12 @@ def _parse_batch_translation(translated_result: str, batch: list,
             单条批次里模型的一段解释也会是"1 行 = 1 项"，会被当成译文写进结果。
     """
     batch_translations = {}
+    allowed = {
+        idx for idx in (_item_translate_idx(item) for item in (batch or [])) if idx >= 0
+    }
+    seen: set[int] = set()
+    rejected: set[str] = set()
+    duplicated: set[str] = set()
     # 兼容 {"translations": [...]} 与裸数组两种返回结构
     items = _extract_translation_items(_parse_json_response(translated_result))
     if not items:
@@ -389,7 +395,9 @@ def _parse_batch_translation(translated_result: str, batch: list,
             if not isinstance(obj, dict) or "id" not in obj:
                 continue
             tid = str(obj["id"])
-            if not tid.startswith("t"):
+            idx = _item_translate_idx(obj)
+            if idx < 0 or idx not in allowed:
+                rejected.add(tid)
                 continue
             # 兼容 API 返回 translated_text 或 text 两种字段名
             value = _clean_translation_value(
@@ -397,8 +405,13 @@ def _parse_batch_translation(translated_result: str, batch: list,
             )
             if not value:
                 continue
-            with contextlib.suppress(ValueError):
-                batch_translations[int(tid[1:])] = value
+            if idx in seen:
+                # 同一 id 第二次出现不再覆盖：后到值可能是模型重复输出，
+                # 保留先到值至少让结果与「按顺序返回」的预期一致。
+                duplicated.add(tid)
+                continue
+            seen.add(idx)
+            batch_translations[idx] = value
     else:
         # 回退：模型完全没按 JSON 返回时，按行与输入顺序对齐。
         # 仅在"行数与条目数完全一致"且"返回内容不含 JSON 片段"时采用，
@@ -422,6 +435,11 @@ def _parse_batch_translation(translated_result: str, batch: list,
     if batch and not batch_translations:
         log_warning(f"[翻译] 警告: 未能解析出任何译文（期望 {len(batch)} 项），"
               f"返回内容前 200 字符: {translated_result[:200]!r}")
+    if rejected:
+        log_warning("[翻译] 忽略了不属于当前批次的 id: %s", ", ".join(sorted(rejected)))
+    if duplicated:
+        log_warning("[翻译] 忽略了重复的 id（保留首次出现的译文）: %s",
+                    ", ".join(sorted(duplicated)))
     return batch_translations
 
 

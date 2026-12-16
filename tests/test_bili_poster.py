@@ -255,6 +255,13 @@ class TestSaveDraft:
         assert payload["tid"] == "1"
         assert payload["tid"] != payload["category"]
 
+    def test_payload_uses_configured_template_id(self):
+        session = FakeSession(DRAFT_OK)
+
+        make_poster(session, template_id=7).save_draft("标题", "<p>正文</p>")
+
+        assert session.calls[0][2]["data"]["tid"] == "7"
+
     def test_business_error_raises_with_code(self, cookies):
         session = FakeSession(err(-400, "参数错误"))
         with pytest.raises(BiliError) as excinfo:
@@ -470,6 +477,20 @@ class TestImages:
 
         assert (uploaded, dropped) == (0, 1)
         assert "example.com" not in new_html  # 宁可少图也不能留外链
+        assert "<img" not in new_html
+
+    def test_rehost_decodes_amp_and_escapes_written_url(self, cookies):
+        session = FakeSession(
+            FakeResponse(status=200, content=PNG_BYTES),
+            ok({"url": "https://i0.hdslb.com/new.png?a=1&b=2"}),
+        )
+        html = '<img src="https://example.com/a.png?a=1&amp;b=2" alt="a">'
+
+        new_html, uploaded, dropped = make_poster(session).rehost_images(html)
+
+        assert (uploaded, dropped) == (1, 0)
+        assert any("?a=1&b=2" in call[1] for call in session.calls if call[0] == "GET")
+        assert "new.png?a=1&amp;b=2" in new_html
 
     def test_rehost_drops_insecure_url(self, cookies):
         session = FakeSession()

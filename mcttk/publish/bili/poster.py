@@ -24,6 +24,8 @@ import random
 import re
 import socket
 import time
+from html import escape as html_escape
+from html import unescape as html_unescape
 from urllib.parse import urlsplit
 
 import requests
@@ -138,7 +140,10 @@ DEFAULT_BILI_CONFIG = {
     "max_per_run": 3,
 }
 
-_IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc\s*=\s*)(["\'])(https?://[^"\']+)\2', re.IGNORECASE)
+_IMG_SRC_RE = re.compile(
+    r'(<img\b[^>]*?\bsrc\s*=\s*)(["\'])(https?://[^"\']+)\2([^>]*>)',
+    re.IGNORECASE,
+)
 _TAG_RE = re.compile(r"<[^>]+>")
 # 分区不可用时换一个候选分区重试；其它错误换分区也没用
 _CATEGORY_HINTS = ("分类", "分区", "-17")
@@ -682,7 +687,7 @@ class BilibiliPoster:
         for match in _IMG_SRC_RE.finditer(html):
             out.append(html[cursor:match.start()])
             cursor = match.end()
-            src = match.group(3)
+            src = html_unescape(match.group(3))
             if _is_bili_host(src):
                 out.append(match.group(0))
                 continue
@@ -697,7 +702,10 @@ class BilibiliPoster:
                 log_warning("[B站] 图片重托管失败，已从正文移除: %s（%s）", src[:80], e)
                 continue
             uploaded += 1
-            out.append(match.group(1) + match.group(2) + new_url + match.group(2))
+            escaped_url = html_escape(new_url, quote=True)
+            out.append(
+                match.group(1) + match.group(2) + escaped_url + match.group(2) + match.group(4)
+            )
             log_debug("[B站] 图片已重托管: %s → %s", src[:60], new_url[:60])
         out.append(html[cursor:])
         return "".join(out), uploaded, dropped
@@ -720,7 +728,7 @@ class BilibiliPoster:
             "pgc_id": "0",
             # 分区只由 category 决定；tid 是「卡片模板」id（编辑器 payload 里 tid = template.id），
             # 把分区 id 塞进 tid 会把草稿的 template_id 写成非法值
-            "tid": str(DEFAULT_TEMPLATE_ID),
+            "tid": str(self.cfg.get("template_id") or DEFAULT_TEMPLATE_ID),
             "category": str(category_id),
             "words": str(words),
         }

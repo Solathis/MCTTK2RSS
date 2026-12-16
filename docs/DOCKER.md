@@ -39,6 +39,17 @@ docker-compose up -d
 先 `sudo chown -R 1000:1000 output logs`，或构建时传入同样的 `MCTTK_UID` / `MCTTK_GID` 并在 compose
 环境里保持一致（Windows Docker Desktop 通常无需处理）。
 
+`config/` 虽然只读挂载，但文件本身仍要容器用户可读。特别是扫码生成的
+`config/bili_cookies.json` 由扫码时的宿主机用户所有、权限为 `0600`：
+
+```bash
+sudo chown 1000:1000 config/bili_cookies.json   # 或改成与 MCTTK_UID 一致
+sudo chmod 600 config/bili_cookies.json
+```
+
+每次重新扫码（`python -m mcttk.tools.bili_login`）都会替换该文件，需要重新执行上面的属主调整；
+不想处理文件权限时，可直接在 `.env` 里配置 `BILI_SESSDATA` / `BILI_JCT` 环境变量凭据。
+
 ### 手动 docker build
 
 ```bash
@@ -111,8 +122,9 @@ docker run -d \
 ```
 
 > B站专栏凭据二选一：`-e BILI_SESSDATA=... -e BILI_JCT=...`，或把 cookie 写进
-> `config/bili_cookies.json`（`config/` 已只读挂载，容器里读得到）。环境变量为空串时按
-> 「没设置」处理、回落到 cookie 文件；两者都没有就整段跳过专栏，不计入失败。
+> `config/bili_cookies.json`（`config/` 已只读挂载；文件属主要能被容器 UID 读取，权限保持 `0600`，
+> 重新扫码后需再次调整属主，详见上方权限说明）。环境变量为空串时按「没设置」处理、回落到
+> cookie 文件；两者都没有就整段跳过专栏，不计入失败。
 
 ### 使用 docker-compose（推荐）
 

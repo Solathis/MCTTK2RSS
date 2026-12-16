@@ -243,6 +243,19 @@ class TestConfigStructure:
             assert source["max_body_chars"] == MAX_BODY_CHARS
             assert list(source["keep_bilingual_headings"]) == list(KEEP_BILINGUAL_HEADINGS)
 
+    def test_notify_structure(self, config):
+        """notify 是带默认值的可选段，本地 config.json 允许缺省或只写想改的键。"""
+        if "notify" not in config:
+            return
+        notify_cfg = config["notify"]
+        assert isinstance(notify_cfg, dict)
+        if "enabled" in notify_cfg:
+            assert isinstance(notify_cfg["enabled"], bool)
+        if "inbox_dir" in notify_cfg:
+            assert isinstance(notify_cfg["inbox_dir"], str) and notify_cfg["inbox_dir"]
+        if "summary_max_chars" in notify_cfg:
+            assert isinstance(notify_cfg["summary_max_chars"], int) and notify_cfg["summary_max_chars"] > 0
+
     def test_feedback_site_structure(self, config):
         if "feedback_site" not in config:
             return
@@ -271,9 +284,13 @@ class TestSampleConfig:
 
         只靠默认值兜底的话，拉新版本的部署永远在用默认值，模板与代码悄悄分叉。
         """
+        from scraper import DEFAULT_CONFIG
+
         data = json.loads(SAMPLE_PATH.read_text(encoding="utf-8"))
         assert "summary" in data, "config.sample.json 必须包含 summary 段"
         assert "summarize_system" in data["prompts"], "config.sample.json 必须包含摘要提示词"
+        assert "notify" in data, "config.sample.json 必须包含 notify 段"
+        assert data["notify"] == DEFAULT_CONFIG["notify"], "模板与 DEFAULT_CONFIG 的 notify 默认值必须一致"
 
     def test_sample_ships_with_tls_verification_on(self):
         """模板默认开着校验：关掉它等于把带 API key 的请求暴露给中间人。"""

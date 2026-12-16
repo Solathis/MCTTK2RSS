@@ -21,6 +21,7 @@ services:
       - ./poster.py:/app/poster.py
       - ./utils.py:/app/utils.py
       - ./scheduler.py:/app/scheduler.py
+      - ./notify.py:/app/notify.py
       # 专栏包与工具脚本按目录挂载：改完重启容器即生效。目录挂载不会出现上面逐文件挂载
       # 那种「宿主文件缺失就被建成同名目录」的问题
       - ./bili:/app/bili

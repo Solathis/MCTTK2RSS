@@ -36,6 +36,7 @@ import sys
 import time
 from collections import Counter
 
+import notify
 from bili import MAX_BODY_CHARS
 from bili.html import html_char_count
 from bili.opus import opus_char_count
@@ -968,6 +969,7 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
             result["drafts"].append(outcome["edit_url"])
         posted.add(stem)
         save_posted(state_file, posted)
+        notify.enqueue_bili_notification(config, stem, json_path, outcome)
         log_info("[专栏] ✓ 完成: %s（%s，用时 %s）", stem,
                  outcome.get("state_desc") or "已保存草稿", elapsed_since(item_started))
 
@@ -1206,6 +1208,24 @@ def run_post_only_bili(config: dict, backfill: bool = False) -> dict:
     return result
 
 
+def _should_run_notify_recheck(args) -> bool:
+    """通知回查不该被 --publish mcbbs 跳过；只排除不产生推送的模式。"""
+    return not args.dry_run and not args.scrape_only and args.publish != "none"
+
+
+def _run_notify_recheck(config: dict) -> None:
+    """回查上一轮待审核的 B站稿件；确认发布后写入 pushrelay 的 inbox。"""
+    if not notify.is_enabled(config):
+        return
+    save_dir = config["output"]["save_dir"]
+    if not notify.has_pending(save_dir):
+        return
+    try:
+        notify.recheck_pending(config)
+    except Exception as e:  # noqa: BLE001 - 通知回查失败不该拖累主流程
+        log_warning("[通知] 待审核回查异常（不影响本轮其余流程）: %s", e, exc_info=True)
+
+
 def _log_config_summary(config: dict, mode: str, save_dir: str, state_file: str):
     """把本次运行的关键配置写进日志（不打印任何密钥）。"""
     openai_cfg = config.get("openai_compat", {}) or {}
@@ -1231,6 +1251,8 @@ def _log_config_summary(config: dict, mode: str, save_dir: str, state_file: str)
     log_info("[配置] MCBBS 发布: %s",
              "启用" if (config.get("mcbbs", {}) or {}).get("enabled", False) else "禁用")
     log_info("[配置] B站专栏: %s", _bili_config_summary(config))
+    log_info("[配置] pushrelay 群推送通知: %s",
+             "启用" if notify.is_enabled(config) else "禁用")
     log_info("[配置] 日志文件: %s", current_log_path() or "-")
 
 
@@ -1369,6 +1391,10 @@ def main():
             log_error("[配置] 未配置翻译 API（openai_compat.api_key / host），无法运行")
             log_error("[配置] 请先在 config.json 中配置 openai_compat 部分，至少需要 host / api_key / model")
             sys.exit(1)
+
+    # 通知回查放在本轮投稿之前：本轮新投稿只登记待审核，下一轮这里确认通过后才推送
+    if _should_run_notify_recheck(args):
+        _run_notify_recheck(config)
 
     stats = {"found": 0, "new": 0, "processed": 0, "posted": 0, "post_failed": 0,
              "bili_posted": 0, "bili_failed": 0, "bili_review": 0}

@@ -238,6 +238,14 @@ DEFAULT_CONFIG = {
         "interval_seconds": 20,
         "max_per_run": 3,
     },
+    # pushrelay 群推送：B站专栏审核通过后把「标题 + 摘要 + 短链接」写进共享 inbox 目录。
+    # 目标群、凭据与发送节奏都在 pushrelay 的 jobs.json / config.json 里，不在这里配置。
+    "notify": {
+        "enabled": False,
+        # 相对 output.save_dir；pushrelay 把同一个目录挂到容器内 /notify
+        "inbox_dir": "notify/inbox",
+        "summary_max_chars": 200,
+    },
 }
 
 

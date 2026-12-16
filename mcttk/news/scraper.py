@@ -527,14 +527,16 @@ def save_article_json(data: dict, save_dir: str = None, config=None) -> str:
     except (ValueError, AttributeError):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    # 清理非法字符
-    safe_title = title.replace(' ', '_')
-    for char in ['\\', '/', ':', '*', '?', '"', '<', '>', '|']:
-        safe_title = safe_title.replace(char, '_')
-    safe_title = re.sub(r'_+', '_', safe_title).strip('_')
-    timestamp = re.sub(r'_+', '_', timestamp).strip('_')
+    # 清理非法字符并限制长度：release_date 来自外部页面，必须和标题一样净化，
+    # 否则 `/`、`\`、`..` 可以逃出输出目录；超长中文标题也会超过文件系统 255 字节限制。
+    safe_title = _sanitize_filename_part(title, max_bytes=180)
+    timestamp = _sanitize_filename_part(timestamp, max_bytes=40)
 
     file_path = os.path.join(save_dir, f"news_{safe_title}_{timestamp}.json")
+    root = os.path.realpath(save_dir)
+    if os.path.commonpath([root, os.path.realpath(file_path)]) != root:
+        log_error("[保存] 生成的文件路径逃出输出目录，拒绝写入: %s", file_path)
+        return None
 
     # 避免文件冲突：已经存在的同名文件如果是同一篇文章（URL 相同），说明上次处理
     # 在转换/写状态前失败，重试应复用同一个 stem，而不是再生成 _2 导致双发；
@@ -568,6 +570,17 @@ def _same_article_url(file_path: str, url) -> bool:
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return False
     return isinstance(existing, dict) and str(existing.get("url") or "").strip() == wanted
+
+
+def _sanitize_filename_part(text, *, max_bytes: int) -> str:
+    """去掉路径分隔符/控制字符，并按 UTF-8 字节数截断文件名片段。"""
+    value = str(text or "").replace(" ", "_")
+    value = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "_", value)
+    value = re.sub(r"_+", "_", value).strip("_")
+    encoded = value.encode("utf-8")
+    if len(encoded) > max_bytes:
+        value = encoded[:max_bytes].decode("utf-8", errors="ignore").rstrip("_")
+    return value
 
 
 # ── 高级处理 ─────────────────────────────────────────

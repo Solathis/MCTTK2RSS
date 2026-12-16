@@ -23,10 +23,10 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_DIR))
 
-from mcttk.cli import _fetch_all_news, _news_type_of  # noqa: E402
 from mcttk.core.config import load_config  # noqa: E402
 from mcttk.core.log_setup import setup_logging  # noqa: E402
 from mcttk.core.utils import CONFIG_DIR, load_dotenv  # noqa: E402
+from mcttk.pipeline.scrape import _fetch_all_news, _news_type_of  # noqa: E402
 
 load_dotenv(str(PROJECT_DIR))
 

@@ -275,6 +275,37 @@ class TestRunPostBili:
         assert _failures(save_dir)["news_a"]["state"] == "unknown"
         assert len(FakeBiliPoster.instances) == 1
 
+    def test_attempt_marker_is_persisted_before_submit(self, save_dir, monkeypatch):
+        item = _write_article(save_dir, "news_a")
+        seen = []
+        real_save = main._save_bili_failures
+
+        def spy(directory, failures):
+            seen.append({stem: dict(record) for stem, record in failures.items()})
+            return real_save(directory, failures)
+
+        monkeypatch.setattr(main, "_save_bili_failures", spy)
+
+        main.run_post_bili([item], _make_config(save_dir))
+
+        assert seen, "提交前必须先写失败账本"
+        assert seen[0]["news_a"]["state"] == "unknown"
+        assert _state(save_dir) == {"news_a"}
+
+    def test_marker_write_failure_blocks_submission(self, save_dir, monkeypatch):
+        item = _write_article(save_dir, "news_a")
+
+        def boom(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(main, "_save_bili_failures", boom)
+
+        result = main.run_post_bili([item], _make_config(save_dir))
+
+        assert result["failed"] == 1
+        assert all(inst.posted_stems == [] for inst in FakeBiliPoster.instances)
+        assert _state(save_dir) == set()
+
     def test_failed_first_run_is_not_seeded_as_history(self, save_dir):
         FakeBiliPoster.default_outcomes = [FAILED, LIVE, LIVE]
         item = _write_article(save_dir, "news_a")

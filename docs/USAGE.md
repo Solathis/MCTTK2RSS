@@ -1158,6 +1158,8 @@ git diff --cached --quiet || {
   避免下一轮重复建草稿。
   `.bili_failures.json` 存在但损坏、不可读或不是 JSON 对象时，本轮 B站发布直接中止并保留
   原文件，不会当成空记录继续投稿。
+  每次提交前会先把该 stem 记为 `unknown`，成功或明确失败后再更新/清除；若进程在请求前后
+  被中断，记录会保持 `unknown`，需要人工核对后再决定是否删除。
   历史未投稿文章不会被基线或全流程自动纳入，仍由 `--post-only` 负责
 - **翻译丢译文**：批量翻译开启了结构化输出（`openai_compat.json_schema`），
   解析同时兼容 `{"translations": [...]}` / 裸数组、`translated_text` / `text` 两种字段名。

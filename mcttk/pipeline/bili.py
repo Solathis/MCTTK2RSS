@@ -153,6 +153,25 @@ def _record_bili_failure(save_dir: str, stem: str, config: dict, *, error: str,
         log_warning("[专栏] 写入投稿失败记录失败: %s（%s）", stem, e)
 
 
+def _mark_bili_attempt_pending(save_dir: str, stem: str) -> None:
+    """发请求前先把该 stem 落成 unknown；写盘失败必须阻止发送。
+
+    否则请求已发出但结果不明、而后续写入 unknown 失败时，磁盘上的旧 retry
+    记录会继续授权下一轮自动补投，可能产生重复稿件。
+    """
+    failures = _load_bili_failures(save_dir)
+    previous = failures.get(stem) or {}
+    attempts = previous.get("attempts")
+    attempts = attempts if isinstance(attempts, int) and not isinstance(attempts, bool) else 0
+    failures[stem] = {
+        "attempts": attempts,
+        "state": "unknown",
+        "last_error": "投稿请求已发出，结果尚未确认",
+        "updated_at": int(time.time()),
+    }
+    _save_bili_failures(save_dir, failures)
+
+
 def _clear_bili_failure(save_dir: str, stem: str) -> None:
     try:
         failures = _load_bili_failures(save_dir)
@@ -372,6 +391,13 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
             result["failed"] += 1
             _record_bili_failure(save_dir, stem, config, error="生成专栏正文失败")
             continue
+
+        try:
+            _mark_bili_attempt_pending(save_dir, stem)
+        except (OSError, BiliFailureLedgerError) as e:
+            result["failed"] += len(queue) - index + 1
+            log_error("[专栏] 无法持久化投稿意图，停止本轮投稿: %s（%s）", stem, e)
+            break
 
         try:
             outcome = poster.post_news_file(

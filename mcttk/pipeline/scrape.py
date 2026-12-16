@@ -157,6 +157,9 @@ def _fetch_all_news(config: dict) -> list:
                         article['url'] = base + article['url']
                     if not article.get('release_date'):
                         article['release_date'] = ''
+                    if not article.get('url') or article['url'] in seen_urls:
+                        continue
+                    seen_urls.add(article['url'])
                     all_news.append(article)
                     feedback_total += 1
                 detail.append(

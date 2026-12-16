@@ -156,3 +156,27 @@ class TestFullTranslationFailure:
         assert feedback.process_feedback_news(
             {"url": "https://feedback.example/a", "title": "feedback"}, config
         ) is None
+
+    def test_process_article_preserves_manifest_source(self, monkeypatch):
+        article = {
+            "title": "Snapshot",
+            "release_date": "",
+            "header_image_url": "",
+            "blocks": [{"type": "p", "source_text": "Hi", "translated_text": "", "meta": {}}],
+        }
+        monkeypatch.setattr(scraper, "parse_article_page", lambda *a, **k: article)
+        monkeypatch.setattr(scraper, "translate_text", lambda *a, **k: "标题")
+
+        def fake_translate_blocks(blocks, **kwargs):
+            for block in blocks:
+                block["translated_text"] = "你好"
+
+        monkeypatch.setattr(scraper, "translate_blocks", fake_translate_blocks)
+        monkeypatch.setattr(scraper, "summarize_translated", lambda *a, **k: "摘要")
+
+        data = scraper.process_article(
+            {"url": "https://example.com/a", "title": "Snapshot", "_source": "version_manifest"},
+            config=_config(),
+        )
+
+        assert data["source"] == "version_manifest"

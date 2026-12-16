@@ -650,5 +650,5 @@ def process_article(news_item: dict, config=None) -> dict:
         "blocks": blocks,
         "content": source_content,
         "translated_content": translated_content,
-        "source": "minecraft_api"
+        "source": news_item.get("_source") or "minecraft_api"
     }

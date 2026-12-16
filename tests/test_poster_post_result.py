@@ -263,6 +263,43 @@ class TestPostNewsFile:
 
         assert calls == []
 
+    def test_http_500_after_submit_is_persisted_as_unknown(self, tmp_path, monkeypatch):
+        """服务器可能已建帖后才返回 5xx：按结果不明记账，不能让下一轮直接重发。"""
+        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: None)
+        txt_path = tmp_path / "news_x.txt"
+        txt_path.write_text("正文", encoding="utf-8")
+        json_path = tmp_path / "news_x.json"
+        json_path.write_text(json.dumps({"title": "Minecraft 26.4 快照 9"}), encoding="utf-8")
+        poster_obj = _make_poster(FakeResponse("server error", status_code=500))
+
+        with pytest.raises(PostResultUnknown):
+            poster_obj.post_news_file(
+                "news_x", str(txt_path), str(json_path), str(tmp_path),
+                no_image=True, attach_json=False,
+            )
+
+        record = json.loads((tmp_path / ".mcbbs_posts.json").read_text(encoding="utf-8"))["news_x"]
+        assert record["state"] == "unknown"
+        assert "HTTP 500" in record["last_error"]
+        posts = [call for call in poster_obj.session.calls if call[0] == "POST"]
+        assert len(posts) == 1
+
+    def test_http_4xx_is_still_a_plain_failure(self, tmp_path):
+        """明确的认证/拒绝响应不能被当成结果不明。"""
+        txt_path = tmp_path / "news_x.txt"
+        txt_path.write_text("正文", encoding="utf-8")
+        json_path = tmp_path / "news_x.json"
+        json_path.write_text(json.dumps({"title": "Minecraft 26.4 快照 9"}), encoding="utf-8")
+        poster_obj = _make_poster(FakeResponse("forbidden", status_code=403))
+
+        with pytest.raises(requests.HTTPError):
+            poster_obj.post_news_file(
+                "news_x", str(txt_path), str(json_path), str(tmp_path),
+                no_image=True, attach_json=False,
+            )
+
+        assert not (tmp_path / ".mcbbs_posts.json").exists()
+
 
 class TestBuildThreadTitle:
     def test_whitespace_translation_falls_back_to_source_title(self):

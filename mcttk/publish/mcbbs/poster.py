@@ -196,6 +196,12 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
             raise PostResultUnknown(f"发帖结果不明: {e}") from e
         finally:
             self.session.headers.pop("Referer", None)
+        if r.status_code >= 500 or r.status_code == 408:
+            # 服务端可能已插入帖子后才返回异常；与传输异常一样按结果不明处理。
+            resolved = self._lookup_post_after_unknown(title)
+            if resolved:
+                return resolved
+            raise PostResultUnknown(f"发帖结果不明: HTTP {r.status_code}")
         r.raise_for_status()
 
         try:

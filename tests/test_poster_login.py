@@ -197,7 +197,7 @@ class TestHttpConfig:
 
 
 class TestCaptchaLogin:
-    def test_uses_hash_from_failed_login_response(self, monkeypatch):
+    def test_uses_hash_from_failed_login_response(self, monkeypatch, _isolated_login_env):
         monkeypatch.setattr(mcbbs_login, "_init_ocr", lambda: FakeOcr())
         failed = FakeResponse(_captcha_form())
         session = ScriptedSession([
@@ -216,6 +216,13 @@ class TestCaptchaLogin:
                       if method == "GET" and "mod=seccode" in url]
         assert image_urls and f"idhash={CAPTCHA_IDHASH}" in image_urls[0]
         assert all(kwargs.get("timeout") == LOGIN_TIMEOUT for _, _, kwargs in session.calls)
+        assert not list(_isolated_login_env.glob("captcha*.png")), "验证码图片用完必须清理"
+
+    def test_ocr_answer_is_not_logged(self, capsys):
+        answer = mcbbs_login._ocr_recognize(FakeOcr(), b"\x89PNG" + b"0" * 100)
+
+        assert answer == "AB12"
+        assert "AB12" not in capsys.readouterr().out
 
     def test_captcha_rejection_is_not_retried(self, monkeypatch):
         monkeypatch.setattr(mcbbs_login, "_init_ocr", lambda: FakeOcr())
@@ -251,7 +258,7 @@ class TestCaptchaLogin:
         dumps = list(_isolated_login_env.glob("mcbbs_login_*.html"))
         assert dumps, "取不到验证码 hash 时必须把页面落盘，否则没法排查站点改版"
         dumped = dumps[0].read_text(encoding="utf-8")
-        assert FORMHASH in dumped, "落盘的是页面本身，不能只剩打码标记"
+        assert FORMHASH not in dumped, "formhash 也是登录令牌，落盘前必须抹掉"
         assert "***" in dumped, "落盘前必须抹掉 auth 令牌"
         assert LONG_AUTH not in dumped
 
@@ -268,6 +275,18 @@ class TestEvidenceRedaction:
         assert "abc-DEF_123" not in scrubbed
         assert "bbb-ccc_ddd" not in scrubbed
         assert scrubbed.count("auth=***") == 2
+
+    def test_scrubs_formhash_and_loginhash(self):
+        html = (
+            '<input type="hidden" name="formhash" value="abc12345">'
+            '<a href="member.php?mod=logging&action=login&loginhash=deadbeef">x</a>'
+        )
+
+        scrubbed = _scrub_login_html(html)
+
+        assert "abc12345" not in scrubbed
+        assert "deadbeef" not in scrubbed
+        assert scrubbed.count("***") == 2
 
 
 class TestLoginRetryConfig:

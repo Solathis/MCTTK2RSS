@@ -143,6 +143,18 @@ def _section_route(payload=None, status=200):
 
 
 class TestApiPath:
+    def test_safe_response_headers_drop_set_cookie(self):
+        headers = {
+            "Set-Cookie": "SESSDATA=secret",
+            "Content-Type": "text/html",
+            "Retry-After": "5",
+        }
+
+        assert feedback._safe_response_headers(headers) == {
+            "Content-Type": "text/html",
+            "Retry-After": "5",
+        }
+
     def test_lists_articles_via_api(self, monkeypatch):
         session = _install(monkeypatch, [_section_route()])
 

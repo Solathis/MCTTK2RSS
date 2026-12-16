@@ -44,6 +44,23 @@ _TLS_ERROR_MARKERS = (
     "unable to get local issuer",
 )
 
+_SAFE_RESPONSE_HEADERS = {
+    "content-type", "content-length", "content-encoding",
+    "date", "server", "cf-mitigated", "retry-after",
+}
+
+
+def _safe_response_headers(headers) -> dict:
+    """只记录排障需要的响应头，绝不把 Set-Cookie 等会话信息写进日志。"""
+    try:
+        items = headers.items()
+    except AttributeError:
+        return {}
+    return {
+        str(name): value for name, value in items
+        if str(name).lower() in _SAFE_RESPONSE_HEADERS
+    }
+
 
 def _looks_like_cert_error(exc) -> bool:
     """判断异常是否属于 TLS/证书校验失败（用于给出可操作的提示）。"""
@@ -156,7 +173,7 @@ class FeedbackScraper:
 
                 # 记录响应详情
                 log_debug(f"[Feedback] 响应状态码: {response.status_code}")
-                log_debug(f"[Feedback] 响应头: {dict(response.headers)}")
+                log_debug(f"[Feedback] 响应头: {_safe_response_headers(response.headers)}")
 
                 # 检查是否为 Cloudflare 挑战页面
                 if response.status_code == 403:
@@ -199,7 +216,9 @@ class FeedbackScraper:
                     log_error(f"[Feedback] 获取页面失败 {full_url}: {type(e).__name__}: {e}")
                 if hasattr(e, 'response') and e.response is not None:
                     log_debug(f"[Feedback] 错误响应状态码: {e.response.status_code}")
-                    log_debug(f"[Feedback] 错误响应头: {dict(e.response.headers)}")
+                    log_debug(
+                        f"[Feedback] 错误响应头: {_safe_response_headers(e.response.headers)}"
+                    )
                 if attempt < max_retries - 1:
                     continue
         return None

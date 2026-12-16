@@ -3,6 +3,7 @@
 import contextlib
 import os
 import re
+import tempfile
 import time
 from urllib.parse import quote, unquote
 
@@ -89,6 +90,10 @@ def _scrub_login_html(html: str) -> str:
     URL-safe 的 `-`/`_` 或带 `=` 填充，漏掉就会把会话令牌留在排查文件里。
     """
     html = re.sub(r"(auth=)[^\s\"'&<>]+", r"\1***", html)
+    html = re.sub(r'(name="formhash"[^>]*value=")[^"]*(")', r"\1***\2", html)
+    html = re.sub(r'(name="seccodehash"[^>]*value=")[^"]*(")', r"\1***\2", html)
+    html = re.sub(r'(formhash=)[^&\s\"\']+', r"\1***", html)
+    html = re.sub(r'(loginhash=)[^&\s\"\']+', r"\1***", html)
     return re.sub(r'(name="password"[^>]*value=")[^"]*(")', r"\1***\2", html)
 
 
@@ -169,7 +174,7 @@ def _ocr_recognize(ocr, img_bytes: bytes) -> str:
             raw = re.sub(r'[^a-zA-Z0-9]', '', ocr.classification(img_data).strip())
             if 3 <= len(raw) <= 8:
                 tag = "原始" if idx == 0 else f"预处理#{idx}"
-                log_debug(f"    OCR ({tag}): {raw}")
+                log_debug("    OCR (%s) 识别成功（长度 %d）", tag, len(raw))
                 return raw
         except Exception:  # noqa: BLE001
             log_debug("OCR 识别单张图片失败", exc_info=True)
@@ -207,7 +212,8 @@ def _submit_captcha_login(session, base_url, r_cap, idhash, auth_token,
         f"{base_url}/member.php?mod=logging&action=login"
         f"&auth={quote(auth_token, safe='')}&referer={base_url}/&cookietime=1"
     )
-    log_debug(f"    提交: {seccode_field}={answer}, password={'(set)' if password else '(EMPTY!)'}")
+    log_debug("    提交验证码登录: 验证码长度 %d, password=%s",
+              len(answer), "(set)" if password else "(EMPTY!)")
     session.headers.update({"Referer": referer_url})
     r_post = session.post(
         f"{base_url}/member.php?mod=logging&action=login"
@@ -309,15 +315,17 @@ def _login_with_captcha(session, base_url, username, password, captcha_answer, r
             r_cap, idhash, auth_token = _refresh_captcha_page(session, base_url, auth_token)
             continue
 
-        with open("captcha.png", "wb") as f:
-            f.write(r_img.content)
-        log_debug("    验证码已保存: captcha.png（%d 字节）", len(r_img.content))
-
-        answer = _ocr_recognize(ocr, r_img.content)
+        captcha_path = _save_captcha_image(r_img.content, attempt)
+        try:
+            answer = _ocr_recognize(ocr, r_img.content)
+        finally:
+            if captcha_path:
+                with contextlib.suppress(OSError):
+                    os.remove(captcha_path)
         if not answer:
             if captcha_answer:
                 answer = captcha_answer
-                log_warning("    OCR 失败，使用手动验证码: %s", answer)
+                log_warning("    OCR 失败，使用配置的手动验证码（长度 %d）", len(answer))
             else:
                 log_warning("    OCR 失败，无手动验证码，跳过第%d次", attempt)
                 r_cap, idhash, auth_token = _refresh_captcha_page(session, base_url, auth_token)
@@ -333,7 +341,24 @@ def _login_with_captcha(session, base_url, username, password, captcha_answer, r
             r_cap, idhash, auth_token = _refresh_captcha_page(session, base_url, auth_token)
 
     _log_login_evidence("captcha", "验证码循环结束时的页面", r_cap)
-    raise LoginRetryable("验证码识别率过低，请检查 captcha.png 后手动重试")
+    raise LoginRetryable("验证码识别率过低，请检查 OCR 环境或配置 captcha_answer 后重试")
+
+
+def _save_captcha_image(img_bytes: bytes, attempt: int) -> str:
+    """把当前尝试的验证码图片写到日志目录的临时文件；调用方用完即删。"""
+    directory = _login_debug_dir()
+    try:
+        os.makedirs(directory, exist_ok=True)
+        fd, path = tempfile.mkstemp(
+            prefix=f"captcha_{attempt}_", suffix=".png", dir=directory,
+        )
+        with os.fdopen(fd, "wb") as f:
+            f.write(img_bytes)
+    except OSError:
+        log_debug("    验证码图片落盘失败", exc_info=True)
+        return ""
+    log_debug("    验证码图片已保存: %s（%d 字节）", path, len(img_bytes))
+    return path
 
 
 def _make_session(http_config: dict | None = None) -> requests.Session:

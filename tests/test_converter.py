@@ -89,6 +89,22 @@ class TestMdLinksToBBCode:
         assert out == "[url=https://example.com/a%5Bb%5D]说明[/url]"
 
 
+class TestMarkdownOnlyModule:
+    def test_conversion_does_not_require_content_key(self):
+        modules = {
+            "default_modules": [{
+                "id": "md_only", "position": "start", "enabled": True,
+                "platform": "all", "markdown_content": "**only md**",
+            }],
+            "custom_modules": [],
+        }
+        converter = J2MMConverter(modules)
+        data = {"title": "T", "blocks": []}
+
+        assert "only md" in converter.convert_to_markdown(data)
+        assert converter.convert_to_bbcode(data) is not None
+
+
 # ── _parse_date ──────────────────────────────────────
 
 class TestParseDate:

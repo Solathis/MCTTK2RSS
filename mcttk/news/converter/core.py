@@ -66,7 +66,7 @@ class J2MMConverter:
             parts.append(lead)
 
         for m in self._get_modules('start', article_type):
-            parts.append(m.get('bbcode_content') or m['content'])
+            parts.append(_module_text(m))
 
         parts.append('[hr]')
         parts.append('[align=center][size=5][b]NEWS[/b][/size][/align]')
@@ -105,9 +105,9 @@ class J2MMConverter:
         parts.append('[hr]')
 
         for m in self._get_modules('custom', article_type):
-            parts.append(m.get('bbcode_content') or m['content'])
+            parts.append(_module_text(m))
         for m in self._get_modules('end', article_type):
-            parts.append(m.get('bbcode_content') or m['content'])
+            parts.append(_module_text(m))
 
         return '\n\n'.join(p for p in parts if p)
 
@@ -121,9 +121,7 @@ class J2MMConverter:
             parts.append(f"**摘要：**{escape_markdown_text(lead)}")
 
         for m in self._get_modules('start', article_type):
-            md_content = m.get('markdown_content')
-            fallback = _bbcode_to_markdown(m.get('bbcode_content') or m['content'])
-            parts.append(md_content if md_content is not None else fallback)
+            parts.append(self._module_markdown(m))
 
         parts.append('---')
         parts.append('**NEWS**')
@@ -153,15 +151,18 @@ class J2MMConverter:
         parts.append('---')
 
         for m in self._get_modules('custom', article_type):
-            md_content = m.get('markdown_content')
-            fallback = _bbcode_to_markdown(m.get('bbcode_content') or m['content'])
-            parts.append(md_content if md_content is not None else fallback)
+            parts.append(self._module_markdown(m))
         for m in self._get_modules('end', article_type):
-            md_content = m.get('markdown_content')
-            fallback = _bbcode_to_markdown(m.get('bbcode_content') or m['content'])
-            parts.append(md_content if md_content is not None else fallback)
+            parts.append(self._module_markdown(m))
 
         return '\n\n'.join(p for p in parts if p)
+
+    @staticmethod
+    def _module_markdown(module: dict) -> str:
+        md_content = module.get('markdown_content')
+        if md_content is not None:
+            return md_content
+        return _bbcode_to_markdown(_module_text(module))
 
     def convert_to_bili_html(self, json_data: dict) -> str:
         """转为 B站专栏富文本 HTML。

@@ -6,6 +6,10 @@ from mcttk.core.utils import PROJECT_ROOT
 
 
 class TestCiInstall:
+    def test_only_active_workflows_remain(self):
+        workflows = Path(PROJECT_ROOT) / ".github" / "workflows"
+        assert sorted(path.name for path in workflows.iterdir()) == ["ci.yml", "release.yml"]
+
     def test_ci_uses_locked_all_extras_install(self):
         text = (Path(PROJECT_ROOT) / ".github" / "workflows" / "ci.yml").read_text(
             encoding="utf-8"

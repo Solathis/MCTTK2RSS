@@ -934,7 +934,7 @@ git diff --cached --quiet || {
 当成历史跳过了。
 
 `CONTRIBUTING.md` 的「持续集成与发版」写了仓库自带的两个工作流只做 CI 与发布，定时抓取
-不在其中；`scrape.yml.BAK` 是早期那套 Actions 定时抓取的备份，已停用。
+不在其中；早期那套 Actions 定时抓取备份已移除。
 
 ## 配置参考
 

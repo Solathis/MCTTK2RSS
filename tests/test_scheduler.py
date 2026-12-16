@@ -6,6 +6,8 @@
 
 import datetime as dt
 
+import pytest
+
 import mcttk.scheduler as scheduler
 
 
@@ -30,3 +32,21 @@ class TestSecondsUntilNextSlot:
         # 距离边界只剩 0.5 秒时也要等满 1 秒，避免同一时刻连跑两轮
         now = dt.datetime(2026, 11, 14, 15, 59, 59, 500_000)
         assert scheduler.seconds_until_next_slot(3600, now) == 1.0
+
+
+class TestEnvInt:
+    @pytest.mark.parametrize("raw", ["abc", " ", "1.5"])
+    def test_invalid_value_falls_back_to_default(self, monkeypatch, raw):
+        monkeypatch.setenv("MCTTK_INTERVAL", raw)
+
+        assert scheduler._env_int("MCTTK_INTERVAL", 3600, 10) == 3600
+
+    def test_missing_or_empty_uses_default(self, monkeypatch):
+        monkeypatch.delenv("MCTTK_INTERVAL", raising=False)
+        assert scheduler._env_int("MCTTK_INTERVAL", 3600, 10) == 3600
+        monkeypatch.setenv("MCTTK_INTERVAL", "")
+        assert scheduler._env_int("MCTTK_INTERVAL", 3600, 10) == 3600
+
+    def test_below_minimum_is_clamped(self, monkeypatch):
+        monkeypatch.setenv("MCTTK_INTERVAL", "1")
+        assert scheduler._env_int("MCTTK_INTERVAL", 3600, 10) == 10

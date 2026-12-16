@@ -12,7 +12,8 @@ import re
 
 import pytest
 
-from bili.opus import (
+from mcttk.news.converter import J2MMConverter
+from mcttk.publish.bili.opus import (
     BODY_FONT_LEVEL,
     BODY_FONT_SIZE,
     HEADING_FONT_LEVEL,
@@ -33,7 +34,6 @@ from bili.opus import (
     markdown_nodes,
     markdown_to_paragraphs,
 )
-from converter import J2MMConverter
 
 
 def _block(btype, src, tr, meta=None):
@@ -601,7 +601,7 @@ class TestRendererParity:
         return re.sub(r"\s+", "", text).replace("\u00a0", "")
 
     def test_text_content_matches_html_renderer(self):
-        from bili.html import BiliHTMLRenderer
+        from mcttk.publish.bili.html import BiliHTMLRenderer
 
         html_out = BiliHTMLRenderer().render(self.BLOCKS)
         html_text = re.sub(r"<[^>]+>", "", html_out)

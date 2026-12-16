@@ -7,7 +7,7 @@
 import hashlib
 from urllib.parse import urlencode
 
-from bili.wbi import _MIXIN_KEY_TAB, image_keys, mixin_key, sign_params
+from mcttk.publish.bili.wbi import _MIXIN_KEY_TAB, image_keys, mixin_key, sign_params
 
 IMG_KEY = "7cd084941338484aae1ad9425b84077c"
 SUB_KEY = "4932caff0ff746eab6f01bf08b70ac45"

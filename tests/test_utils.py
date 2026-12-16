@@ -4,8 +4,8 @@ import os
 
 import pytest
 
-import utils
-from utils import (
+import mcttk.core.utils as utils
+from mcttk.core.utils import (
     find_image,
     http_verify,
     load_dotenv,

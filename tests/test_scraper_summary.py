@@ -6,8 +6,8 @@
 
 import pytest
 
-import scraper
-from scraper import _clean_summary, _clip_summary, summarize_translated
+import mcttk.news.scraper as scraper
+from mcttk.news.scraper import _clean_summary, _clip_summary, summarize_translated
 
 
 def _cfg(**summary):

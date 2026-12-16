@@ -10,7 +10,7 @@ import json
 import pytest
 import requests
 
-import scraper
+import mcttk.news.scraper as scraper
 
 
 def _cfg(**overrides):

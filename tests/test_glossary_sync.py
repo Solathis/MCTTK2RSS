@@ -8,8 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import scraper
-from scraper import (
+import mcttk.news.scraper as scraper
+from mcttk.news.scraper import (
     _build_term_index,
     _merge_glossaries,
     _read_glossary_file,
@@ -20,7 +20,7 @@ from scraper import (
     select_relevant_terms,
     translate_blocks,
 )
-from tools.sync_glossary import (
+from mcttk.tools.sync_glossary import (
     build_auto,
     is_term_like,
     merge_rows,

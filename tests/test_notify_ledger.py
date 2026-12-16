@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import notify
+import mcttk.notify as notify
 
 MCBBS_URL = "https://www.mcbbs.co/thread-6969-1-1.html"
 

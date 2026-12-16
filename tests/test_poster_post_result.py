@@ -4,8 +4,8 @@ import json
 import pytest
 import requests
 
-from mcbbs.poster import MCBBSPoster
-from mcbbs.posting import build_thread_title
+from mcttk.publish.mcbbs.poster import MCBBSPoster
+from mcttk.publish.mcbbs.posting import build_thread_title
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"

@@ -7,7 +7,7 @@
 import hashlib
 import json
 
-import main
+import mcttk.cli as main
 
 
 def _fmt(calls):
@@ -51,8 +51,8 @@ def test_runtime_selfcheck_logs_glossary_and_hashes(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "log_warning", lambda msg, *a, **k: logs.append((msg, a)))
     monkeypatch.setattr(main, "load_glossary", lambda: glossary)
     (tmp_path / "main.py").write_bytes(b"print('hi')\n")
-    (tmp_path / "bili").mkdir()
-    (tmp_path / "bili" / "poster.py").write_bytes(b"pass\n")
+    (tmp_path / "mcttk" / "publish" / "mcbbs").mkdir(parents=True)
+    (tmp_path / "mcttk" / "publish" / "mcbbs" / "poster.py").write_bytes(b"pass\n")
     monkeypatch.setattr(main, "PROJECT_DIR", str(tmp_path))
 
     main._log_runtime_selfcheck()

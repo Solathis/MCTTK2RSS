@@ -5,7 +5,7 @@
 """
 import pytest
 
-from scraper import (
+from mcttk.news.scraper import (
     _chunk_items_for_translation,
     _deep_merge,
     _normalize_whitespace,

@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-import scraper
+import mcttk.news.scraper as scraper
 
 SECTION_ID = "360001186971"
 SECTION_NAME = "Release Changelogs"

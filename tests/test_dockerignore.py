@@ -8,8 +8,8 @@ push 或把离线 tar 交给别人等于直接泄露 —— 这条不变式用�
 """
 from pathlib import Path
 
-from bili.poster import DEFAULT_BILI_CONFIG
-from utils import PROJECT_ROOT
+from mcttk.core.utils import PROJECT_ROOT
+from mcttk.publish.bili.poster import DEFAULT_BILI_CONFIG
 
 DOCKERIGNORE = Path(PROJECT_ROOT) / ".dockerignore"
 

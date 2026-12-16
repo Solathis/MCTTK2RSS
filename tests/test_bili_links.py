@@ -4,7 +4,7 @@
 地址又不能整段丢掉（下载地址、漏洞追踪器这类信息丢了比不可点更糟）。双语正文里同一个
 地址会在译文、原文各出现一次，所以降级时按语种各留一半，地址只占一遍字数。
 """
-from bili import (
+from mcttk.publish.bili import (
     LINK_KEEP_BOTH,
     LINK_KEEP_LABEL,
     LINK_KEEP_URL,

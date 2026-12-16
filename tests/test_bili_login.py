@@ -9,8 +9,8 @@ import sys
 
 import pytest
 
-from tools import bili_login
-from tools.bili_login import (
+from mcttk.tools import bili_login
+from mcttk.tools.bili_login import (
     LoginError,
     mask_secret,
     merge_cookies,

@@ -13,9 +13,9 @@ from datetime import datetime, timedelta
 
 import pytest
 
-import log_setup
-import main
-import mcbbs
+import mcttk.cli as main
+import mcttk.core.log_setup as log_setup
+import mcttk.publish.mcbbs as mcbbs
 
 
 @pytest.fixture

@@ -7,8 +7,8 @@
 """
 import json
 
-import scraper
-from scraper import (
+import mcttk.news.scraper as scraper
+from mcttk.news.scraper import (
     _clean_translation_value,
     _extract_translation_items,
     _parse_json_response,

@@ -14,4 +14,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 创建输出和日志目录
 RUN mkdir -p output logs
 
-CMD ["python", "scheduler.py"]
+CMD ["python", "-m", "mcttk.scheduler"]

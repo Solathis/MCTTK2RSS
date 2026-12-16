@@ -4,7 +4,7 @@
 """
 import pytest
 
-from converter import (
+from mcttk.news.converter import (
     BBCodeRenderer,
     J2MMConverter,
     MarkdownRenderer,

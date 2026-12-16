@@ -140,9 +140,9 @@ flowchart LR
 | [Minecraft 26.4 快照 9 [AI翻译]](https://www.bilibili.com/opus/1271709700077912068) | Java版资讯（测试版） |
 | [Minecraft 26.4 快照 8 [AI翻译]](https://www.bilibili.com/opus/1270805265844797465) | Java版资讯（测试版） |
 
-专栏和论坛帖走两套互斥的正文渲染器（`bili/html.py` / `bili/opus.py`）：段落边界一致，但
+专栏和论坛帖走两套互斥的正文渲染器（`mcttk/publish/bili/html.py` / `mcttk/publish/bili/opus.py`）：段落边界一致，但
 B站那套会把原文对照刷成灰字放在译文下面、把外链降级成「文字（URL）」—— 站内点外链会先弹
-「离开 B站」的拦截页，所以只保留项目署名的链接。投稿前可以用 `tools/preview_bili_html.py`
+「离开 B站」的拦截页，所以只保留项目署名的链接。投稿前可以用 `mcttk/tools/preview_bili_html.py`
 在本地预览排版。
 
 ## 快速开始

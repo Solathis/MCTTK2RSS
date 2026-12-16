@@ -13,7 +13,7 @@ COPY . .
 RUN mkdir -p output logs
 
 # 注意：自动词表（glossary/glossary.auto.json / glossary/glossary.auto.index.json）不在这里生成。
-# 它由宿主机手动执行 tools/sync_glossary.py 生成后以只读方式挂载进容器，
+# 它由宿主机手动执行 python -m mcttk.tools.sync_glossary 生成后以只读方式挂载进容器，
 # 避免构建或运行时联网下载术语表，网络不通时不会卡住启动。
 
-CMD ["python", "scheduler.py"]
+CMD ["python", "-m", "mcttk.scheduler"]

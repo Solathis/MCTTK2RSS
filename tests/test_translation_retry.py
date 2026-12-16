@@ -2,8 +2,8 @@
 
 import json
 
-import scraper
-from scraper import (
+import mcttk.news.scraper as scraper
+from mcttk.news.scraper import (
     _parse_batch_translation,
     _salvage_translation_items,
     translate_blocks,

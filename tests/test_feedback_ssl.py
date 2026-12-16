@@ -8,7 +8,7 @@
 
 import pytest
 
-import scraper
+import mcttk.news.scraper as scraper
 
 
 def _cfg(**http_overrides):

@@ -4,8 +4,8 @@ import os
 
 import pytest
 
-import main
-import mcbbs
+import mcttk.cli as main
+import mcttk.publish.mcbbs as mcbbs
 
 
 class FakePoster:

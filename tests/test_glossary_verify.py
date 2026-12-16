@@ -8,8 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import scraper
-from scraper import (
+import mcttk.news.scraper as scraper
+from mcttk.news.scraper import (
     _verification_core,
     find_missing_terms,
     repair_glossary_misses,

@@ -1,7 +1,7 @@
 """test_converter_atomic.py — 转换产物原子落盘（避免半截 .txt 被补发）"""
 import pytest
 
-import converter
+import mcttk.news.converter as converter
 
 
 class TestWriteAtomic:

@@ -162,8 +162,8 @@ Discuz 里设置不了高亮，所以发帖时只登记一条待补记录：每�
 历史遗留或人工改过的加粗用 `--reconcile-bold` 整体对一次账（可以反复跑）：
 
 ```bash
-python poster.py --reconcile-bold --dry-run   # 只列出 4 组各自的最新和要做的动作
-python poster.py --reconcile-bold             # 真的改论坛
+python -m mcttk.publish.mcbbs --reconcile-bold --dry-run   # 只列出 4 组各自的最新和要做的动作
+python -m mcttk.publish.mcbbs --reconcile-bold             # 真的改论坛
 ```
 
 历史登记（`--index-history`）会直接跳过两类帖子：
@@ -179,13 +179,13 @@ python poster.py --reconcile-bold             # 真的改论坛
 
 ```bash
 # 记录 vs 站点，逐条打「一致/不一致」（只读，不登录；读不到版块列表时退出码非 0）
-python poster.py --highlight-status
+python -m mcttk.publish.mcbbs --highlight-status
 
 # 单篇试色 + 试加粗：先 --dry-run 看色号，再真跑，然后重新跑一次 --highlight-status
 # 只处理指定的这一篇，不会顺手提交队列里别的 pending
-python poster.py --highlight-stem news_xxx --bold --dry-run
-python poster.py --highlight-stem news_xxx --bold
-python poster.py --highlight-status
+python -m mcttk.publish.mcbbs --highlight-stem news_xxx --bold --dry-run
+python -m mcttk.publish.mcbbs --highlight-stem news_xxx --bold
+python -m mcttk.publish.mcbbs --highlight-status
 ```
 
 输出形如 `一致 | tid=6808 | 记录 #3C9D40 加粗 | 站点 #3C9D40 加粗 | 标题`；
@@ -211,7 +211,7 @@ python poster.py --highlight-status
 - 每轮运行先游客探测帖子页：仍在审核不算重试，超过 `max_attempts`/`max_age_hours` 才放弃；
   超过 `max_age_days` 的连探测都不发，直接判放弃
 - 只有确实过审了才会登录，避免多跑验证码
-- 历史帖用 `poster.py --index-history` 只登记成 `legacy`（不动论坛），
+- 历史帖用 `python -m mcttk.publish.mcbbs --index-history` 只登记成 `legacy`（不动论坛），
   颜色与是否加粗取自版块列表的现状，再用 `--highlight-legacy N` 限量挑最近的几篇真正上色
 - 窗口外的旧记录在落盘前自动清理，`pending` 与加粗中的记录永久保留
 
@@ -219,7 +219,7 @@ python poster.py --highlight-status
 
 ```bash
 uv sync --extra login            # 首次：装二维码渲染依赖（qrcode）
-uv run python tools/bili_login.py
+uv run python -m mcttk.tools.bili_login
 ```
 
 终端会打印二维码，用 B站 App 扫码确认后，`SESSDATA` / `bili_jct` 会写进
@@ -308,7 +308,7 @@ mcbbs.co/thread-6969-1-1.html
 
 - 同一篇文章的链接只在**第一次**写入 inbox 时合并，且不会改写已经写入的消息；首次通知后另一个平台
   才发布/过审，不会补发。先检查 inbox / sent，再决定是否需要人工补发。
-- 独立运行 `python poster.py` 发帖成功也会登记通知；其 `--dir` 必须与 `output.save_dir` 一致，否则通知
+- 独立运行 `python -m mcttk.publish.mcbbs` 发帖成功也会登记通知；其 `--dir` 必须与 `output.save_dir` 一致，否则通知
   条目写在 `--dir` 下，例行回查不会读取。目录不一致时，把该目录下的 `.notify_pending.json`、
   `.notify_ledger.json`、`.mcbbs_posts.json`、`.mcbbs_threads.json`、`notify/` 移到
   `output.save_dir` 对应位置（或调整配置）后再跑回查。
@@ -378,34 +378,34 @@ python main.py --no-image
 python main.py --no-json
 
 # 只补帖子高亮（审核已通过的帖子），不发帖
-python poster.py --highlight-only
+python -m mcttk.publish.mcbbs --highlight-only
 
 # 把「我的帖子」里对得上 output 产物的历史帖登记为 legacy（只写本地记录，不动论坛）
 # 删除线帖子、落在 exclude_forums 里的版块会被跳过；加 --dry-run 只打印不写文件
-python poster.py --index-history --dry-run
-python poster.py --index-history
+python -m mcttk.publish.mcbbs --index-history --dry-run
+python -m mcttk.publish.mcbbs --index-history
 
 # 把最近 3 条历史登记提升为待高亮并执行（会真的改论坛，先用 --dry-run 看清单）
-python poster.py --highlight-legacy 3 --dry-run
-python poster.py --highlight-legacy 3
+python -m mcttk.publish.mcbbs --highlight-legacy 3 --dry-run
+python -m mcttk.publish.mcbbs --highlight-legacy 3
 
 # 对照站点现有颜色/加粗检查本地记录（只读，不改论坛）
-python poster.py --highlight-status
+python -m mcttk.publish.mcbbs --highlight-status
 
 # 加粗整体对账：4 个分组（Java/基岩 × 正式版/测试版）各只留最新一篇加粗
-python poster.py --reconcile-bold --dry-run
-python poster.py --reconcile-bold
+python -m mcttk.publish.mcbbs --reconcile-bold --dry-run
+python -m mcttk.publish.mcbbs --reconcile-bold
 
 # 单篇验证：只补这一篇，可强制样式；先 --dry-run 看要提交的色号与加粗位
-python poster.py --highlight-stem news_xxx --bold --dry-run
-python poster.py --highlight-stem news_xxx --bold
-python poster.py --highlight-stem news_xxx --no-bold
+python -m mcttk.publish.mcbbs --highlight-stem news_xxx --bold --dry-run
+python -m mcttk.publish.mcbbs --highlight-stem news_xxx --bold
+python -m mcttk.publish.mcbbs --highlight-stem news_xxx --no-bold
 
 # 不依赖 output 产物，直接指定一篇帖子（色值必须给，取 Discuz 色板）
 # 不加 --bold/--no-bold 时沿用站上现状，不会把人工加粗的帖子取消加粗
-python poster.py --highlight-tid 6816 --color "#EC1282" --dry-run
-python poster.py --highlight-tid 6816 --color "#EC1282"
-python poster.py --highlight-tid 6772 --color "#2B65B7" --bold
+python -m mcttk.publish.mcbbs --highlight-tid 6816 --color "#EC1282" --dry-run
+python -m mcttk.publish.mcbbs --highlight-tid 6816 --color "#EC1282"
+python -m mcttk.publish.mcbbs --highlight-tid 6772 --color "#2B65B7" --bold
 ```
 
 ## 日志
@@ -460,7 +460,7 @@ python poster.py --highlight-tid 6772 --color "#2B65B7" --bold
 | `MCTTK_LOG_CONSOLE` | `1` | 是否同时输出到控制台 |
 | `MCTTK_LOG_CAPTURE` | `1` | 是否把 `print()` / stderr 一并写进日志文件 |
 
-Docker 默认入口 `scheduler.py` 另有：
+Docker 默认入口 `python -m mcttk.scheduler` 另有：
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
@@ -702,7 +702,7 @@ B站「动态-专栏」只预览正文开头约 90 字（实测 93 字，见
 | 文件 | 来源 | 说明 |
 |---|---|---|
 | `glossary/glossary.json` | 人工维护（入库） | 覆盖层，可写"条件说明"，优先级最高 |
-| `glossary/glossary.auto.json` | `tools/sync_glossary.py` 生成（不入库） | 自动层词条，来自 [CFPAOrg 官方术语表](https://github.com/CFPAOrg/Glossary) |
+| `glossary/glossary.auto.json` | `mcttk/tools/sync_glossary.py` 生成（不入库） | 自动层词条，来自 [CFPAOrg 官方术语表](https://github.com/CFPAOrg/Glossary) |
 | `glossary/glossary.auto.index.json` | 同上（不入库） | 溯源索引：术语 → TSV 原始键。**运行时不会加载，也不进提示词**，只用于人工复核/调试 |
 
 手写层示例：
@@ -774,13 +774,13 @@ B站「动态-专栏」只预览正文开头约 90 字（实测 93 字，见
 ### 同步官方术语表
 
 ```bash
-python tools/sync_glossary.py                          # 默认：mcmeta 最新快照
-python tools/sync_glossary.py --source cfpa            # 用 CFPAOrg 稳定版 TSV
-python tools/sync_glossary.py --source both            # 两者合并，快照优先
-python tools/sync_glossary.py --stats                  # 只看统计，不写文件
-python tools/sync_glossary.py --lang en.json zh.json   # 离线：用本地语言文件
-python tools/sync_glossary.py --tsv data/raw/latest.tsv   # 离线：用本地 CFPA TSV
-python tools/sync_glossary.py --no-index               # 不写 glossary/glossary.auto.index.json
+python -m mcttk.tools.sync_glossary                          # 默认：mcmeta 最新快照
+python -m mcttk.tools.sync_glossary --source cfpa            # 用 CFPAOrg 稳定版 TSV
+python -m mcttk.tools.sync_glossary --source both            # 两者合并，快照优先
+python -m mcttk.tools.sync_glossary --stats                  # 只看统计，不写文件
+python -m mcttk.tools.sync_glossary --lang en.json zh.json   # 离线：用本地语言文件
+python -m mcttk.tools.sync_glossary --tsv data/raw/latest.tsv   # 离线：用本地 CFPA TSV
+python -m mcttk.tools.sync_glossary --no-index               # 不写 glossary/glossary.auto.index.json
 ```
 
 **数据源怎么选**：
@@ -857,7 +857,7 @@ python tools/sync_glossary.py --no-index               # 不写 glossary/glossar
 
 ## 用 GitHub Actions 定时跑（可选，需要自己接）
 
-**官方推荐的定时方式是容器 + `output` 卷**（`scheduler.py`，见
+**官方推荐的定时方式是容器 + `output` 卷**（`python -m mcttk.scheduler`，见
 [docs/DOCKER.md](DOCKER.md)），因为 Actions 的 runner 是临时的：每次运行都从仓库全新
 checkout 一份，而 `output/`（产物 + 四份状态文件）都**不入库**（见上面「注意事项」里的
 状态文件说明）。
@@ -1081,7 +1081,7 @@ git diff --cached --quiet || {
   （`bilibili.ai_declare`），发布走 `POST /x/dynamic/feed/create/opus`。两种模型的接口都已在
   真机验证过，字段与踩过的坑见
   [`archive/2026-11-15-bilibili-column.md`](archive/2026-11-15-bilibili-column.md) §9.5、§9.6、§10。
-  想先看排版再决定：`uv run python tools/preview_bili_html.py --renderer opus`。
+  想先看排版再决定：`uv run python -m mcttk.tools.preview_bili_html --renderer opus`。
   注意 opus 模型没有标签字段（`bilibili.tags` 只在 html 模型下生效），分区与封面在发布时会
   被编辑器界面上的值覆盖——自动投稿不打开编辑器就不会有这个问题
 - **专栏投放范围**：`bilibili.publish_types`（默认版本发布类）与 `bilibili.exclude_sources`
@@ -1094,7 +1094,7 @@ git diff --cached --quiet || {
 - **专栏超链接**：只保留项目署名 `github.com/jiubook/MCTTK`，其余外链降级为纯文本
   （B站 点外链会先进「离开 B站」拦截页，实测比不给链接更糟）。降级后留什么按语种：
   模块模板一个地址只出现一次，留「文字（URL）」；双语正文里同一个地址出现两次，译文留文字、
-  原文留地址，只占一遍字数。改策略见 `bili/__init__.py` 的 `SIGNATURE_HOST` /
+  原文留地址，只占一遍字数。改策略见 `mcttk/publish/bili/__init__.py` 的 `SIGNATURE_HOST` /
   `SIGNATURE_PATH` 与 `degrade_link()`
 - **专栏发布状态核对**：发布接口是「先建稿件、再回结果」，实测 2026-12-09 `create/opus` 返回
   `code=-504`（服务端处理超时）时稿件其实已经生成并进入待审核（创作中心里 cv 号都在）。

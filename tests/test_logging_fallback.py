@@ -18,8 +18,8 @@ class TestScraperLoggingFallback:
         把新闻发现（例如版本清单探测）直接打断。
         """
         code = (
-            "import sys; sys.modules['log_setup'] = None; "
-            "import scraper; "
+            "import sys; sys.modules['mcttk.core.log_setup'] = None; "
+            "import mcttk.news.scraper as scraper; "
             "scraper.log_info('[info] %s', 'ok'); "
             "scraper.log_error('[error] %s', 'bad', exc_info=True); "
             "scraper.log_debug('[debug] %s', 'dbg'); "

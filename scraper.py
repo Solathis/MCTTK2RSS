@@ -238,7 +238,8 @@ DEFAULT_CONFIG = {
         "interval_seconds": 20,
         "max_per_run": 3,
     },
-    # pushrelay 群推送：B站专栏审核通过后把「标题 + 摘要 + 短链接」写进共享 inbox 目录。
+    # pushrelay 群推送：MCBBS / B站发布成功后先登记，任一平台审核通过后把
+    # 「标题 + 摘要 + 短链接」写进共享 inbox 目录（同 stem 的另一个平台链接会一并附上）。
     # 目标群、凭据与发送节奏都在 pushrelay 的 jobs.json / config.json 里，不在这里配置。
     "notify": {
         "enabled": False,

@@ -77,6 +77,8 @@ LOGIN_TIMEOUT = 30
 _REDIRECT_JS_RE = re.compile(r"window\.location\.href\s*=\s*\\?'([^']+?)\\?'")
 _TID_URL_RE = re.compile(r"thread-(\d+)-1-1")
 _TID_QUERY_RE = re.compile(r"[?&](?:amp;)?tid=(\d+)")
+# 发帖标题统一带上的 AI 翻译标注：发帖与群推送都要显示同一个名称，抽到这里避免两处漂移。
+THREAD_TITLE_SUFFIX = " [AI翻译]"
 
 
 # Discuz 的标题高亮色板（forum_colorarray）。下标就是要提交的 highlight_color，
@@ -177,6 +179,12 @@ def _extract_tid(text: str) -> int | None:
     """从地址或页面片段里取帖子 ID。"""
     match = _TID_URL_RE.search(text or "") or _TID_QUERY_RE.search(text or "")
     return int(match.group(1)) if match else None
+
+
+def build_thread_title(meta: dict) -> str:
+    """MCBBS 帖子标题：翻译标题优先，统一追加 AI 翻译标注。"""
+    base = str(meta.get("translated_title") or meta.get("title") or "").strip()
+    return f"{base}{THREAD_TITLE_SUFFIX}" if base else ""
 
 
 def _find_redirect(html: str) -> str:
@@ -2232,12 +2240,9 @@ class MCBBSPoster:
         # 加载元数据
         with open(json_path, encoding="utf-8") as f:
             meta = json.load(f)
-        title = meta.get("translated_title", "").strip()
-        if not title:
-            title = meta.get("title", "").strip()
+        title = build_thread_title(meta)
         if not title:
             raise ValueError(f"{json_path} 中找不到 title 字段")
-        title = title + " [AI翻译]"
 
         with open(txt_path, encoding="utf-8") as f:
             message = f.read().strip()

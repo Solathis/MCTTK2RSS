@@ -373,7 +373,7 @@ tail -f "logs/mcttk_$(date +%F).log"
 - 容器启动后由 `scheduler.py` 按 `MCTTK_INTERVAL`（默认 3600 秒 = 1 小时）自动运行 `main.py`，
   并对齐到本地时间整点（启动后第一轮立即执行）
 - `output/` 目录通过 volume 挂载到宿主机，数据持久化
-- 开启 `notify.enabled` 后，审核通过的群推送文本写到 `output/notify/inbox/`（在宿主机就是
+- 开启 `notify.enabled` 后，任一平台确认可见后的群推送文本写到 `output/notify/inbox/`（在宿主机就是
   `MCTTK/output/notify/inbox/`）；pushrelay 容器把宿主机 `MCTTK/output/notify` 挂到容器内
   `/notify`，由它自己的 crontab 扫描 `/notify/inbox/` 发送，并在 `jobs.json` 里配置一条
   `"type": "inbox"` 任务（完整发送配置见 `docs/USAGE.md`）。目标群与凭据只在 pushrelay 侧，

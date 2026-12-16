@@ -268,26 +268,42 @@ cookie 过期（投稿报 `-101` / `-111`）时重跑一次即可。然后在 `c
 `bilibili.max_per_run`（默认 3）对全流程和 `--post-only` 都生效：单次运行最多投这么多篇，
 剩下的下次运行再投（全流程只投当批新文章，补投用 `--post-only`）。
 
-**审核通过后的群推送（pushrelay）**：`notify.enabled` 打开后，B站专栏投稿成功（`submit: "publish"`，
-草稿不算）不会立刻推送，而是先登记到 `output/.notify_pending.json`。下一轮运行（全流程或
-`--post-only`，默认每小时一次）会先回查创作中心稿件列表，只有确认 `state` 为已发布（`0`/`1`）
-才把「标题 + 摘要 + 短链接」写入 `output/notify/inbox/<stem>.txt`；待审核（`-2`）留在队列，
-未通过/已删除（`-1`/`-4`）丢弃并记日志。回查放在本轮投稿之前，所以当轮刚投的文章一定等到下一轮
-确认；`--dry-run` / `--scrape-only` 不回查。缺 B站 cookie 时保留队列并告警。推送文本样例：
+**审核通过后的群推送（pushrelay）**：`notify.enabled` 打开后，MCBBS 发帖成功与 B站专栏投稿成功
+（`submit: "publish"`，草稿不算）都不会立刻推送，而是先按文章 stem 登记到
+`output/.notify_pending.json`（同一篇文章在两个平台的条目会合并）。下一轮运行（全流程或
+`--post-only`，默认每小时一次）会分别确认：
+
+- MCBBS：匿名探测帖子页，确认帖子已过审可见；
+- B站：回查创作中心稿件列表，确认 `state` 为已发布（`0`/`1`）。
+
+**任一平台确认可见/发布就写** `output/notify/inbox/<stem>.txt`，把「标题 + 摘要 + 短链接」发出去；
+如果同一篇文章在另一个平台也发布过但仍在审核，它的短链接会一并附上，至少有一条能正常打开。
+两个平台都还在审核时留在队列；B站未通过/已删除（`-1`/`-4`）时若还有 MCBBS 条目就继续等 MCBBS
+过审，否则丢弃并记日志。MCBBS 响应没拿到 tid 时靠 `.mcbbs_threads.json` 的帖子记录补链接后再探测。
+回查放在本轮发布之前，所以当轮刚发的文章一定等到下一轮确认；`--dry-run` / `--scrape-only` 不回查。
+缺 B站 cookie 时 B站状态本轮不更新，但 MCBBS 条目仍按匿名探测处理。推送文本样例：
 
 ```text
-【B站专栏更新】
-Minecraft: 基岩版 26.70 更新日志
+【幻翼块讯 更新】
+Minecraft 26.4.1 候选版本 3 [AI翻译]
 
-基岩版 26.70《至深寒意》上线：……
+Minecraft 26.4.1 候选版本 3 已发布，包含多项崩溃与性能修复。
 
-bilibili.com/opus/1279693816615403525
+bilibili.com/opus/1282099432102297605
+mcbbs.co/thread-6969-1-1.html
 ```
+
+只有一个平台发布成功（或被过滤掉另一个平台）时，链接区只有那一行；两个平台都有链接时按
+「B站在前、MCBBS 在后」各占一行。抬头统一为 `【幻翼块讯 更新】`。
 
 链接去掉协议头与 `www.`（实测 QQ 主动消息带 `http://` / `https://` 可能被拒）。MCTTK 只负责写
 `output/notify/inbox/`，目标群、凭据、发送节奏都由 pushrelay 侧配置：pushrelay 容器需要把
 `MCTTK/output/notify` 挂到 `/notify`，并在自己的 `jobs.json` 加一条 `"type": "inbox"` 任务。
-`--bili-backfill` 补投的历史文章同样会经过这一审核确认队列。`--publish` 只限制本轮投稿目标，不限制通知回查：只要 `notify.enabled` 为 true 且队列里还有待审核条目，`--publish mcbbs` 也会用 B站 cookie 回查并写入 B站群推送文本（`bilibili.enabled: false` 同样不阻止回查）。只想暂停后续通知、保留 MCBBS 投稿时，把 `notify.enabled` 设为 false；该开关只停止后续登记与回查，不会清除或阻止发送已写入 `output/notify/inbox/` 的文件，要立即停发还需暂停 pushrelay 的 inbox 扫描任务（并自行决定是否清理未发送文件）。
+`--bili-backfill` 补投的历史文章同样会经过这一审核确认队列。`--publish` 只限制本轮投稿目标，不限制
+通知回查：只要 `notify.enabled` 为 true 且队列里还有待审核条目，`--publish mcbbs` 也会回查并写入
+对应平台的群推送文本（`bilibili.enabled: false` 同样不阻止回查已有的 B站条目）。只想暂停后续通知、
+保留发帖时，把 `notify.enabled` 设为 false；该开关只停止后续登记与回查，不会清除或阻止发送已写入
+`output/notify/inbox/` 的文件，要立即停发还需暂停 pushrelay 的 inbox 扫描任务（并自行决定是否清理未发送文件）。
 
 也可以通过 `.env` 文件或环境变量传入敏感信息（优先级高于 config.json）：
 
@@ -325,7 +341,7 @@ python main.py --publish bilibili
 # 把 B站专栏里积压的历史文章补投出去（跳过首次基线，配合 --post-only）
 python main.py --post-only --publish bilibili --bili-backfill
 
-# 只投 MCBBS（启用 notify 时仍会回查并写入 B站通知；notify.enabled=false 只停后续通知，已写入 inbox 的文件仍需暂停 pushrelay 的 inbox 任务才会停发）
+# 只投 MCBBS（启用 notify 时仍会回查待审核推送；notify.enabled=false 只停后续通知，已写入 inbox 的文件仍需暂停 pushrelay 的 inbox 任务才会停发）
 python main.py --publish mcbbs
 
 # 完全不发布

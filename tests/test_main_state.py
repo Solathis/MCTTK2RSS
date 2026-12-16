@@ -44,3 +44,62 @@ class TestSaveStateIsAtomic:
         main.save_state(str(state_file), {"posted_urls": []})
 
         assert json.loads(state_file.read_text(encoding="utf-8"))["posted_urls"] == []
+
+
+class TestLoadState:
+    def test_missing_file_is_first_run(self, tmp_path):
+        state = main.load_state(str(tmp_path / ".state.json"))
+        assert state["posted_urls"] == []
+        assert state["_first_run"] is True
+
+    @pytest.mark.parametrize("payload", [b"{", b"\xff", b"[]", b'{"posted_urls": "oops"}'])
+    def test_corrupt_or_wrong_shape_raises_and_keeps_file(self, tmp_path, payload):
+        state_file = tmp_path / ".state.json"
+        state_file.write_bytes(payload)
+
+        with pytest.raises(main.StateLoadError):
+            main.load_state(str(state_file))
+
+        assert state_file.read_bytes() == payload
+
+    def test_corrupt_state_does_not_advance_first_run_baseline(self, tmp_path):
+        out = tmp_path / "output"
+        out.mkdir()
+        state_file = out / ".state.json"
+        state_file.write_text("{", encoding="utf-8")
+        config = {
+            "output": {"save_dir": str(out)},
+            "retry": {"max_article_attempts": 2},
+            "version_manifest": {"enabled": False},
+            "news_types": {},
+        }
+        news = [{"url": "https://example.com/a", "title": "A", "_source": "minecraft_api"}]
+
+        with pytest.raises(main.StateLoadError):
+            main._filter_and_check_state(news, config, str(state_file))
+
+        assert state_file.read_text(encoding="utf-8") == "{"
+        assert not (out / ".posted.json").exists()
+
+    def test_corrupt_posted_baseline_does_not_advance_state(self, tmp_path):
+        out = tmp_path / "output"
+        out.mkdir()
+        (out / "news_a.txt").write_text("body", encoding="utf-8")
+        (out / ".posted.json").write_text("{", encoding="utf-8")
+        state_file = out / ".state.json"
+        state_file.write_text(
+            json.dumps({"posted_urls": [], "last_run": None, "_first_run": True}),
+            encoding="utf-8",
+        )
+        config = {
+            "output": {"save_dir": str(out)},
+            "retry": {"max_article_attempts": 2},
+            "version_manifest": {"enabled": False},
+            "news_types": {},
+        }
+        news = [{"url": "https://example.com/a", "title": "A", "_source": "minecraft_api"}]
+
+        with pytest.raises(ValueError):
+            main._filter_and_check_state(news, config, str(state_file))
+
+        assert json.loads(state_file.read_text(encoding="utf-8"))["_first_run"] is True

@@ -154,7 +154,7 @@ class BiliError(RuntimeError):
 
 
 class BiliUnknownResult(BiliError):
-    """请求可能已到达服务端但结果无法确认（传输异常 / 5xx / 成功但缺关键 ID）。"""
+    """请求可能已到达服务端但结果无法确认（传输异常 / 5xx / 响应不可解析 / -504 / 缺关键 ID）。"""
 
 
 # ── 配置与凭据 ───────────────────────────────────────
@@ -448,9 +448,11 @@ def decode_json(resp, action: str) -> dict:
     try:
         payload = resp.json()
     except ValueError as e:
-        raise BiliError(f"{action} 返回的不是 JSON: {resp.text[:120]!r}") from e
+        # 200 但响应体无法解析时，请求可能已经到达服务端并生效（例如草稿已建好）；
+        # 按结果不明处理，避免调用方当成普通失败自动重试
+        raise BiliUnknownResult(f"{action} 返回的不是 JSON: {resp.text[:120]!r}") from e
     if not isinstance(payload, dict):
-        raise BiliError(f"{action} 返回结构异常: {str(payload)[:120]}")
+        raise BiliUnknownResult(f"{action} 返回结构异常: {str(payload)[:120]}")
     return payload
 
 
@@ -462,6 +464,9 @@ def ensure_ok(payload: dict, action: str) -> dict:
     hint = ERROR_HINTS.get(code)
     message = payload.get("message") or payload.get("msg") or "未知错误"
     detail = f"code={code} {message}" + (f"（{hint}）" if hint else "")
+    if code == -504:
+        # 服务端处理超时可能已经建好草稿/稿件，不能按普通业务拒绝交给下一轮重投
+        raise BiliUnknownResult(f"{action} 失败: {detail}")
     raise BiliError(f"{action} 失败: {detail}")
 
 

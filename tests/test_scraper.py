@@ -5,20 +5,16 @@
 """
 import pytest
 
-from scraper import (
-    _chunk_items_for_translation,
-    _deep_merge,
-    _normalize_whitespace,
+from mcttk.core.config import _deep_merge, load_config
+from mcttk.core.glossary import (
     _parse_pattern,
-    blocks_to_plaintext,
     build_glossary_prompt,
-    classify_news_type,
-    extract_blocks_in_order,
     find_relevant_terms,
-    load_config,
     load_glossary,
-    reindex_blocks,
 )
+from mcttk.news.parser import _normalize_whitespace, extract_blocks_in_order
+from mcttk.news.scraper import classify_news_type, reindex_blocks
+from mcttk.news.translator import _chunk_items_for_translation, blocks_to_plaintext
 
 # ── _deep_merge ──────────────────────────────────────
 

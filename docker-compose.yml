@@ -11,22 +11,13 @@ services:
       # 配置整目录只读挂载（config.json / modules_config.json）
       - ./config:/app/config:ro
       # 词表整目录只读挂载：自动词表缺失时不会在容器里被误建成同名目录
-      # 自动词表由宿主机手动 `python tools/sync_glossary.py` 生成，
+      # 自动词表由宿主机手动 `python -m mcttk.tools.sync_glossary` 生成，
       # 程序运行/容器启动都不会联网更新它（缺失时退回只用 glossary.json）
       - ./glossary:/app/glossary:ro
+      # 入口与整个代码包按目录挂载：改完重启容器即生效，避免逐文件挂载时
+      # 宿主文件缺失被建成同名目录
       - ./main.py:/app/main.py
-      - ./log_setup.py:/app/log_setup.py
-      - ./scraper.py:/app/scraper.py
-      - ./converter.py:/app/converter.py
-      - ./poster.py:/app/poster.py
-      - ./mcbbs:/app/mcbbs
-      - ./utils.py:/app/utils.py
-      - ./scheduler.py:/app/scheduler.py
-      - ./notify.py:/app/notify.py
-      # 专栏包与工具脚本按目录挂载：改完重启容器即生效。目录挂载不会出现上面逐文件挂载
-      # 那种「宿主文件缺失就被建成同名目录」的问题
-      - ./bili:/app/bili
-      - ./tools:/app/tools
+      - ./mcttk:/app/mcttk
     environment:
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - MCBBS_USERNAME=${MCBBS_USERNAME}

@@ -14,9 +14,9 @@ import copy
 
 import requests
 
-import scraper
-from scraper import (
-    DEFAULT_CONFIG,
+import mcttk.news.scraper as scraper
+from mcttk.core.config import DEFAULT_CONFIG
+from mcttk.news.scraper import (
     _classify_version_type,
     _version_id_to_url,
     get_java_news_from_manifest,
@@ -249,21 +249,21 @@ class TestGetJavaNewsFromManifest:
 
 class TestFilterUsesVersionType:
     def test_manifest_item_filtered_by_version_type(self):
-        from main import filter_news_by_types
+        from mcttk.pipeline.scrape import filter_news_by_types
 
         config = {"news_types": {"java_snapshot": True, "other": False}}
         news = [{"title": "Minecraft 26.2", "_version_type": "java_snapshot"}]
         assert filter_news_by_types(news, config) == news
 
     def test_manifest_item_excluded_when_type_disabled(self):
-        from main import filter_news_by_types
+        from mcttk.pipeline.scrape import filter_news_by_types
 
         config = {"news_types": {"java_snapshot": False, "other": False}}
         news = [{"title": "Minecraft 26.2", "_version_type": "java_snapshot"}]
         assert filter_news_by_types(news, config) == []
 
     def test_without_version_type_title_classification_still_used(self):
-        from main import filter_news_by_types
+        from mcttk.pipeline.scrape import filter_news_by_types
 
         config = {"news_types": {"java_snapshot": True, "other": False}}
         news = [{"title": "Minecraft 1.21.5 Snapshot"}]

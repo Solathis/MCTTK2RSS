@@ -6,8 +6,8 @@
 
 import pytest
 
-import scraper
-from scraper import _clean_summary, _clip_summary, summarize_translated
+import mcttk.news.translator as translator
+from mcttk.news.translator import _clean_summary, _clip_summary, summarize_translated
 
 
 def _cfg(**summary):
@@ -37,7 +37,7 @@ def api(monkeypatch):
 
     fake_translate.result = "一条摘要"
     fake_translate.calls = calls
-    monkeypatch.setattr(scraper, "translate_text", fake_translate)
+    monkeypatch.setattr(translator, "translate_text", fake_translate)
     return fake_translate
 
 
@@ -189,9 +189,9 @@ class TestFallbacks:
     def test_request_error_falls_back_to_body(self, api, monkeypatch):
         """translate_text 没兜住的请求异常不能让整篇文章被跳过。"""
         def boom(*args, **kwargs):
-            raise scraper.requests.exceptions.ChunkedEncodingError("连接中断")
+            raise translator.requests.exceptions.ChunkedEncodingError("连接中断")
 
-        monkeypatch.setattr(scraper, "translate_text", boom)
+        monkeypatch.setattr(translator, "translate_text", boom)
 
         assert summarize_translated(_blocks("第一段内容"), config=_cfg()) == "第一段内容"
 

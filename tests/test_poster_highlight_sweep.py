@@ -5,13 +5,13 @@ import time
 import pytest
 import requests
 
-import main
-import mcbbs
-import mcbbs.config as mcbbs_config
-import mcbbs.forum as mcbbs_forum
-import mcbbs.highlight as mcbbs_highlight
-import mcbbs.models as mcbbs_models
-from mcbbs.poster import MCBBSPoster
+import mcttk.pipeline.mcbbs as main
+import mcttk.publish.mcbbs as mcbbs
+import mcttk.publish.mcbbs.config as mcbbs_config
+import mcttk.publish.mcbbs.forum as mcbbs_forum
+import mcttk.publish.mcbbs.highlight as mcbbs_highlight
+import mcttk.publish.mcbbs.models as mcbbs_models
+from mcttk.publish.mcbbs.poster import MCBBSPoster
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"

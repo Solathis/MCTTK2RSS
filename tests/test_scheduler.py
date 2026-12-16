@@ -6,7 +6,7 @@
 
 import datetime as dt
 
-import scheduler
+import mcttk.scheduler as scheduler
 
 
 class TestSecondsUntilNextSlot:

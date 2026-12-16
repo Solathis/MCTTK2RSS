@@ -8,14 +8,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import scraper
-from scraper import (
+import mcttk.news.translator as translator
+from mcttk.core.glossary import (
     _verification_core,
     find_missing_terms,
     repair_glossary_misses,
     select_verifiable_terms,
-    translate_blocks,
 )
+from mcttk.news.translator import translate_blocks
 
 # ── 译名一致性校验（方案 C）───────────────────────────
 
@@ -150,7 +150,7 @@ class TestVerifyInTranslateBlocks:
                 ensure_ascii=False,
             )
 
-        monkeypatch.setattr(scraper, "translate_text", fake_translate)
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
         return calls
 
     def _blocks(self):

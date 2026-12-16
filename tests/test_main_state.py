@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-import main
+import mcttk.pipeline.scrape as main
 
 
 def _state_file(tmp_path):

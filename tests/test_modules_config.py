@@ -63,7 +63,7 @@ class TestModulesConfig:
         地址会把开头版面整段吃掉（实测 2026-11-19「动态-专栏」只显示约 90 字）；
         论坛版面里这些 [url] 是正常的可点链接，所以两边各用一份。
         """
-        from bili import is_signature_link
+        from mcttk.publish.bili import is_signature_link
 
         sign = next(m for m in modules if m.get("id") == "module_sign_bili")
         assert sign.get("platform") == "bilibili", "专栏署名必须是专栏专用模块"
@@ -80,7 +80,7 @@ class TestModulesConfig:
 class TestLoadModulesConfig:
     def test_bom_does_not_break_loading(self, tmp_path, monkeypatch):
         """Windows 编辑器另存的 UTF-8 带 BOM，不能让读取直接抛错、整篇转换中断。"""
-        import main
+        import mcttk.core.config as main
 
         path = tmp_path / "modules_config.json"
         path.write_text(json.dumps({"default_modules": []}), encoding="utf-8-sig")

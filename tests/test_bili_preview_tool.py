@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from tools.preview_bili_html import (
+from mcttk.tools.preview_bili_html import (
     build_preview_page,
     find_default_inputs,
     load_modules,

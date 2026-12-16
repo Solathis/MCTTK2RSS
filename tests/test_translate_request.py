@@ -10,7 +10,7 @@ import json
 import pytest
 import requests
 
-import scraper
+import mcttk.news.translator as translator
 
 
 def _cfg(**overrides):
@@ -72,8 +72,8 @@ SCHEMA = {
 
 @pytest.fixture(autouse=True)
 def _reset_state(monkeypatch):
-    monkeypatch.setattr(scraper, "_REJECTED_RESPONSE_FORMATS", set())
-    monkeypatch.setattr(scraper.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(translator, "_REJECTED_RESPONSE_FORMATS", set())
+    monkeypatch.setattr(translator.time, "sleep", lambda *_: None)
 
 
 def _install_responses(monkeypatch, responses):
@@ -84,7 +84,7 @@ def _install_responses(monkeypatch, responses):
         payloads.append(json)
         return responses.pop(0)
 
-    monkeypatch.setattr(scraper.requests, "post", fake_post)
+    monkeypatch.setattr(translator.requests, "post", fake_post)
     return payloads
 
 
@@ -94,7 +94,7 @@ class TestResponseFormatFallback:
             monkeypatch, [_bad_request(JSON_SCHEMA_400), _ok('{"translations": []}')]
         )
 
-        result = scraper.translate_text(
+        result = translator.translate_text(
             "hello", config=_cfg(), glossary={}, use_glossary=False,
             response_schema=SCHEMA,
         )
@@ -108,7 +108,7 @@ class TestResponseFormatFallback:
             monkeypatch, [_bad_request(JSON_SCHEMA_400), _ok("{}")]
         )
 
-        scraper.translate_text(
+        translator.translate_text(
             "hello", config=_cfg(), glossary={}, use_glossary=False,
             response_schema=SCHEMA,
         )
@@ -122,7 +122,7 @@ class TestResponseFormatFallback:
             [_bad_request(JSON_SCHEMA_400), _bad_request(JSON_OBJECT_400), _ok("{}")],
         )
 
-        result = scraper.translate_text(
+        result = translator.translate_text(
             "hello", config=_cfg(), glossary={}, use_glossary=False,
             response_schema=SCHEMA,
         )
@@ -133,12 +133,12 @@ class TestResponseFormatFallback:
     def test_rejection_is_remembered_for_next_call(self, monkeypatch):
         _install_responses(monkeypatch, [_bad_request(JSON_SCHEMA_400), _ok("{}")])
         cfg = _cfg()
-        scraper.translate_text(
+        translator.translate_text(
             "hello", config=cfg, glossary={}, use_glossary=False, response_schema=SCHEMA,
         )
 
         payloads = _install_responses(monkeypatch, [_ok("{}")])
-        scraper.translate_text(
+        translator.translate_text(
             "hello", config=cfg, glossary={}, use_glossary=False, response_schema=SCHEMA,
         )
 
@@ -151,7 +151,7 @@ class TestResponseFormatFallback:
             monkeypatch, [_bad_request(error) for _ in range(10)]
         )
 
-        result = scraper.translate_text(
+        result = translator.translate_text(
             "hello", config=_cfg(), glossary={}, use_glossary=False,
             response_schema=SCHEMA,
         )
@@ -168,7 +168,7 @@ class TestResponseFormatFallback:
     def test_no_schema_means_no_response_format(self, monkeypatch):
         payloads = _install_responses(monkeypatch, [_ok("你好")])
 
-        result = scraper.translate_text(
+        result = translator.translate_text(
             "hello", config=_cfg(), glossary={}, use_glossary=False,
         )
 
@@ -180,7 +180,7 @@ class TestResponseFormatFallback:
         cfg = _cfg()
         cfg["openai_compat"]["json_schema"] = False
 
-        scraper.translate_text(
+        translator.translate_text(
             "hello", config=cfg, glossary={}, use_glossary=False, response_schema=SCHEMA,
         )
 
@@ -193,8 +193,8 @@ class TestResponseFormatFallback:
             captured["headers"] = headers
             return _ok("{}")
 
-        monkeypatch.setattr(scraper.requests, "post", fake_post)
-        scraper.translate_text(
+        monkeypatch.setattr(translator.requests, "post", fake_post)
+        translator.translate_text(
             "hello", config=_cfg(), glossary={}, use_glossary=False,
         )
 
@@ -212,8 +212,8 @@ class TestTlsVerify:
             captured.update(kwargs)
             return _ok("{}")
 
-        monkeypatch.setattr(scraper.requests, "post", fake_post)
-        scraper.translate_text("hello", config=_cfg(http=http_cfg), glossary={}, use_glossary=False)
+        monkeypatch.setattr(translator.requests, "post", fake_post)
+        translator.translate_text("hello", config=_cfg(http=http_cfg), glossary={}, use_glossary=False)
         return captured.get("verify")
 
     def test_ca_bundle_is_passed_as_verify(self, monkeypatch):

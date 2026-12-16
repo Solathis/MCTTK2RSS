@@ -4,10 +4,10 @@ import json
 import pytest
 import requests
 
-import mcbbs.config as mcbbs_config
-import mcbbs.forum as mcbbs_forum
-import mcbbs.login as mcbbs_login
-from mcbbs.poster import MCBBSPoster
+import mcttk.publish.mcbbs.config as mcbbs_config
+import mcttk.publish.mcbbs.forum as mcbbs_forum
+import mcttk.publish.mcbbs.login as mcbbs_login
+from mcttk.publish.mcbbs.poster import MCBBSPoster
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"

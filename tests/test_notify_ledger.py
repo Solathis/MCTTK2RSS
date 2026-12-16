@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import notify
+import mcttk.notify as notify
+import mcttk.notify.recheck as recheck
+import mcttk.notify.store as notify_store
 
 MCBBS_URL = "https://www.mcbbs.co/thread-6969-1-1.html"
 
@@ -102,7 +104,7 @@ def _visible(monkeypatch, visible=True):
         calls.append((base_url, tid))
         return SimpleNamespace(visible=visible, forum_fid=None, crumb="")
 
-    monkeypatch.setattr(notify, "probe_thread", probe)
+    monkeypatch.setattr(recheck, "probe_thread", probe)
     return calls
 
 
@@ -193,7 +195,7 @@ class TestBaseline:
             raise OSError("磁盘满")
 
         with monkeypatch.context() as scoped:
-            scoped.setattr(notify, "save_pending", boom)
+            scoped.setattr(notify_store, "save_pending", boom)
             assert notify.enqueue_mcbbs_notification(
                 config, "news_new", json_path, MCBBS_URL, now=_now(),
             ) is False

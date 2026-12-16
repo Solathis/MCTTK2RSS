@@ -10,7 +10,7 @@
 import json
 from pathlib import Path
 
-import main
+import mcttk.pipeline.scrape as main
 
 API_URL = "https://www.minecraft.net/zh-hans/article/minecraft-java-edition-26-3"
 MANIFEST_URL = "https://www.minecraft.net/zh-hans/article/minecraft-26-4-snapshot-8"

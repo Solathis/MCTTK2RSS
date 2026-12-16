@@ -1,7 +1,7 @@
 """test_converter_atomic.py — 转换产物原子落盘（避免半截 .txt 被补发）"""
 import pytest
 
-import converter
+import mcttk.news.converter as converter
 
 
 class TestWriteAtomic:
@@ -21,7 +21,7 @@ class TestWriteAtomic:
         def boom(src, dst):
             raise OSError("replace failed")
 
-        monkeypatch.setattr(converter.os, "replace", boom)
+        monkeypatch.setattr("mcttk.news.converter.files.os.replace", boom)
 
         with pytest.raises(OSError):
             converter._write_atomic(str(path), "新内容")

@@ -7,7 +7,7 @@
 | `Dockerfile` | `COPY` 本地文件 | 本地开发调试、打包当前工作目录 |
 | `Dockerfile.git` | 构建时从 GitHub `docker` 分支 `git clone` | 服务器部署，无需上传代码 |
 
-两者运行的都是 `scheduler.py`（默认每小时执行一次 `main.py`），功能完全相同。
+两者运行的都是 `python -m mcttk.scheduler`（默认每小时执行一次 `main.py`），功能完全相同。
 
 ---
 
@@ -232,17 +232,17 @@ docker run -d \
 ## 自动词表：手动生成、挂载使用
 
 `glossary/glossary.auto.json`（词条）和 `glossary/glossary.auto.index.json`（溯源索引）由
-`tools/sync_glossary.py` 生成，默认取 [misode/mcmeta](https://github.com/misode/mcmeta)
+`mcttk/tools/sync_glossary.py` 生成，默认取 [misode/mcmeta](https://github.com/misode/mcmeta)
 `assets` 分支里对应**最新快照**的游戏语言文件（每次快照当天更新）；
 `--source cfpa` 可改用 [CFPAOrg 官方术语表](https://github.com/CFPAOrg/Glossary)（以正式版为基准，较旧）。
 
-**程序和容器在任何时候都不会联网更新它**：镜像构建不生成，`scheduler.py` 每小时起的
+**程序和容器在任何时候都不会联网更新它**：镜像构建不生成，`python -m mcttk.scheduler` 每小时起的
 `main.py` 只读取挂载进来的文件。网络不通只会影响你手动执行同步的那一次。
 
 首次部署前，在宿主机执行一次：
 
 ```bash
-python tools/sync_glossary.py
+python -m mcttk.tools.sync_glossary
 # 数据源: https://github.com/misode/mcmeta (26.4-snapshot-8)
 # 输出：glossary/glossary.auto.json（约 100 KB）+ glossary/glossary.auto.index.json（约 150 KB）
 ```
@@ -370,7 +370,7 @@ tail -f "logs/mcttk_$(date +%F).log"
 
 ## 工作机制
 
-- 容器启动后由 `scheduler.py` 按 `MCTTK_INTERVAL`（默认 3600 秒 = 1 小时）自动运行 `main.py`，
+- 容器启动后由 `python -m mcttk.scheduler` 按 `MCTTK_INTERVAL`（默认 3600 秒 = 1 小时）自动运行 `main.py`，
   并对齐到本地时间整点（启动后第一轮立即执行）
 - `output/` 目录通过 volume 挂载到宿主机，数据持久化
 - 开启 `notify.enabled` 后，任一平台确认可见后的群推送文本写到 `output/notify/inbox/`（在宿主机就是
@@ -381,7 +381,7 @@ tail -f "logs/mcttk_$(date +%F).log"
 - `logs/` 目录通过 volume 挂载到宿主机，日志持久化（每天一个文件，默认保留 90 天）
 - `config/` 与 `glossary/` 以只读方式挂载，修改宿主机文件后重启容器即可生效
 - 自动词表（`glossary/glossary.auto.json` / `glossary/glossary.auto.index.json`）以只读方式挂载，
-  **构建和运行期都不会联网更新**；宿主机重新跑 `tools/sync_glossary.py` 后，下一次调度即生效
+  **构建和运行期都不会联网更新**；宿主机重新跑 `mcttk/tools/sync_glossary.py` 后，下一次调度即生效
 - 内存限制 512MB，预留 256MB；每次运行后自动垃圾回收
 - `restart: unless-stopped`：容器异常退出或系统重启后自动拉起
 

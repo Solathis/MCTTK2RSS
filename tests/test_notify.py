@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import notify
-from bili import poster as bili_poster
+import mcttk.notify as notify
+import mcttk.notify.recheck as recheck
+from mcttk.publish.bili import poster as bili_poster
 
 
 @pytest.fixture(autouse=True)
@@ -515,7 +516,7 @@ class TestRecheck:
             )
             return ok
 
-        monkeypatch.setattr(notify, "write_inbox", write_and_enqueue)
+        monkeypatch.setattr(recheck, "write_inbox", write_and_enqueue)
         result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
 
         assert result["queued"] == 1
@@ -617,7 +618,7 @@ class TestRecheck:
 
     def test_inbox_write_failure_keeps_pending(self, tmp_path, monkeypatch):
         config = self._queue(tmp_path)
-        monkeypatch.setattr(notify, "write_inbox", lambda *_args, **_kwargs: False)
+        monkeypatch.setattr(recheck, "write_inbox", lambda *_args, **_kwargs: False)
         result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
         assert result["pending"] == 1
         assert set(_pending(tmp_path)) == {"news_a"}
@@ -628,7 +629,7 @@ class TestRecheck:
         inbox.mkdir(parents=True)
         target = inbox / "news_a.txt"
         target.write_text("旧内容", encoding="utf-8")
-        monkeypatch.setattr(notify.os.path, "islink", lambda path: str(path) == str(target))
+        monkeypatch.setattr("os.path.islink", lambda path: str(path) == str(target))
         assert notify.write_inbox(str(inbox), "news_a", "新内容") is False
         assert target.read_text(encoding="utf-8") == "旧内容"
 
@@ -660,7 +661,7 @@ class TestRecheckMcbbs:
                 calls.append((base_url, tid))
             return SimpleNamespace(visible=visible, forum_fid=None, crumb="")
 
-        monkeypatch.setattr(notify, "probe_thread", fake)
+        monkeypatch.setattr(recheck, "probe_thread", fake)
 
     def test_visible_mcbbs_writes_inbox_and_clears_pending(self, tmp_path, monkeypatch):
         config = self._queue(tmp_path)
@@ -700,7 +701,7 @@ class TestRecheckMcbbs:
         def boom(_cfg):
             raise AssertionError("只有 MCBBS 条目时不该读取 B站 cookie")
 
-        monkeypatch.setattr(notify, "load_cookies", boom)
+        monkeypatch.setattr(recheck, "load_cookies", boom)
         config = self._queue(tmp_path)
         self._probe(monkeypatch, True)
 
@@ -897,8 +898,8 @@ class TestRecheckMcbbs:
         calls = []
         self._probe(monkeypatch, False, calls)
         values = iter([0.0, 0.0, 0.0, 5.0, 11.0, 11.0, 11.0])
-        monkeypatch.setattr(notify, "_MCBBS_PROBE_BUDGET_SECONDS", 10.0)
-        monkeypatch.setattr(notify.time, "monotonic", lambda: next(values, 11.0))
+        monkeypatch.setattr(recheck, "_MCBBS_PROBE_BUDGET_SECONDS", 10.0)
+        monkeypatch.setattr(recheck.time, "monotonic", lambda: next(values, 11.0))
 
         result = notify.recheck_pending(config)
 
@@ -960,7 +961,7 @@ class TestRecheckMcbbs:
         def boom(_cfg):
             raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
 
-        monkeypatch.setattr(notify, "load_cookies", boom)
+        monkeypatch.setattr(recheck, "load_cookies", boom)
         self._probe(monkeypatch, True)
 
         result = notify.recheck_pending(config)
@@ -973,7 +974,7 @@ class TestRecheckMcbbs:
 
 class TestMainRecheckHook:
     def test_recheck_runs_without_pending_to_seed_baseline(self, tmp_path, monkeypatch):
-        import main
+        import mcttk.cli as main
 
         calls = []
         monkeypatch.setattr(notify, "recheck_pending", lambda config: calls.append(config))
@@ -982,7 +983,7 @@ class TestMainRecheckHook:
         assert calls == [config]
 
     def test_recheck_called_with_pending(self, tmp_path, monkeypatch):
-        import main
+        import mcttk.cli as main
 
         config = _config(tmp_path)
         (tmp_path / ".notify_pending.json").write_text('{"news_a": {"title": "t"}}', encoding="utf-8")
@@ -1003,7 +1004,7 @@ class TestMainRecheckHook:
         ],
     )
     def test_should_run_notify_recheck(self, publish, dry_run, scrape_only, expected):
-        import main
+        import mcttk.cli as main
 
         args = SimpleNamespace(publish=publish, dry_run=dry_run, scrape_only=scrape_only)
         assert main._should_run_notify_recheck(args) is expected
@@ -1011,8 +1012,8 @@ class TestMainRecheckHook:
 
 class TestMcbbsNotifyHook:
     def test_run_post_enqueues_mcbbs_notification(self, tmp_path, monkeypatch):
-        import main
-        import mcbbs as poster_module
+        import mcttk.pipeline.mcbbs as main
+        import mcttk.publish.mcbbs as poster_module
 
         url = "https://www.mcbbs.co/thread-6969-1-1.html"
         notifications = []
@@ -1058,7 +1059,7 @@ class TestMcbbsNotifyHook:
         assert notifications == [("news_a", str(json_path), url)]
 
     def test_notify_failure_does_not_raise_from_post_hook(self, tmp_path, monkeypatch):
-        import main
+        import mcttk.pipeline.mcbbs as main
 
         def boom(*_args):
             raise RuntimeError("通知异常")
@@ -1069,8 +1070,8 @@ class TestMcbbsNotifyHook:
         main._enqueue_mcbbs_notification(config, "news_a", str(tmp_path / "news_a.json"), "https://x")
 
     def test_run_post_only_enqueues_mcbbs_notification(self, tmp_path, monkeypatch):
-        import main
-        import mcbbs as poster_module
+        import mcttk.pipeline.mcbbs as main
+        import mcttk.publish.mcbbs as poster_module
 
         url = "https://www.mcbbs.co/thread-6969-1-1.html"
         notifications = []
@@ -1117,7 +1118,7 @@ class TestMcbbsNotifyHook:
 
 class TestStandalonePosterNotify:
     def test_standalone_poster_enqueues_with_news_dir(self, tmp_path, monkeypatch):
-        import mcbbs.cli as poster_cli
+        import mcttk.publish.mcbbs.cli as poster_cli
 
         calls = []
         monkeypatch.setattr(
@@ -1146,7 +1147,7 @@ class TestStandalonePosterNotify:
         assert kwargs == {"base_url": "https://alternate.example"}
 
     def test_standalone_poster_skips_when_notify_disabled(self, tmp_path, monkeypatch):
-        import mcbbs.cli as poster_cli
+        import mcttk.publish.mcbbs.cli as poster_cli
 
         calls = []
         monkeypatch.setattr(

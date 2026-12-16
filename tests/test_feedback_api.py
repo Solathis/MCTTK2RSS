@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-import scraper
+import mcttk.news.feedback as feedback
 
 SECTION_ID = "360001186971"
 SECTION_NAME = "Release Changelogs"
@@ -126,14 +126,14 @@ class FakeCurlCffi:
 
 @pytest.fixture(autouse=True)
 def _reset(monkeypatch):
-    monkeypatch.setattr(scraper, "CURL_CFFI_AVAILABLE", True)
-    monkeypatch.setattr(scraper, "_FEEDBACK_ARTICLE_CACHE", {})
-    monkeypatch.setattr(scraper.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(feedback, "CURL_CFFI_AVAILABLE", True)
+    monkeypatch.setattr(feedback, "_FEEDBACK_ARTICLE_CACHE", {})
+    monkeypatch.setattr(feedback.time, "sleep", lambda *_: None)
 
 
 def _install(monkeypatch, routes):
     session = FakeSession(routes)
-    monkeypatch.setattr(scraper, "cffi_requests", FakeCurlCffi(session))
+    monkeypatch.setattr(feedback, "cffi_requests", FakeCurlCffi(session))
     return session
 
 
@@ -146,7 +146,7 @@ class TestApiPath:
     def test_lists_articles_via_api(self, monkeypatch):
         session = _install(monkeypatch, [_section_route()])
 
-        result = scraper.FeedbackScraper(_cfg()).get_latest_articles()
+        result = feedback.FeedbackScraper(_cfg()).get_latest_articles()
 
         assert SECTION_NAME in result
         articles = result[SECTION_NAME]["articles"]
@@ -161,7 +161,7 @@ class TestApiPath:
     def test_draft_articles_are_skipped(self, monkeypatch):
         _install(monkeypatch, [_section_route()])
 
-        result = scraper.FeedbackScraper(_cfg()).get_latest_articles()
+        result = feedback.FeedbackScraper(_cfg()).get_latest_articles()
 
         titles = [a["title"] for a in result[SECTION_NAME]["articles"]]
         assert "草稿不该出现" not in titles
@@ -169,8 +169,8 @@ class TestApiPath:
     def test_list_body_is_cached_for_article_content(self, monkeypatch):
         session = _install(monkeypatch, [_section_route()])
 
-        scraper.FeedbackScraper(_cfg()).get_latest_articles()
-        content = scraper.FeedbackScraper(_cfg()).fetch_article_content(ARTICLE_URL)
+        feedback.FeedbackScraper(_cfg()).get_latest_articles()
+        content = feedback.FeedbackScraper(_cfg()).fetch_article_content(ARTICLE_URL)
 
         # 列表接口已带正文，取正文不应再发请求
         assert len(session.calls) == 1
@@ -181,7 +181,7 @@ class TestApiPath:
     def test_fetch_article_content_uses_article_endpoint(self, monkeypatch):
         session = _install(monkeypatch, [("/articles/111.json", FakeResponse(200, ARTICLE_JSON))])
 
-        content = scraper.FeedbackScraper(_cfg()).fetch_article_content(ARTICLE_URL)
+        content = feedback.FeedbackScraper(_cfg()).fetch_article_content(ARTICLE_URL)
 
         assert content["title"] == "Minecraft: Bedrock Edition 26.52 Hotfix Changelog"
         assert content["url"] == ARTICLE_URL
@@ -191,7 +191,7 @@ class TestApiPath:
         payload = {"articles": [dict(SECTION_JSON["articles"][0], body="<p>no date here</p>")]}
         _install(monkeypatch, [_section_route(payload)])
 
-        result = scraper.FeedbackScraper(_cfg()).get_latest_articles()
+        result = feedback.FeedbackScraper(_cfg()).get_latest_articles()
 
         assert result[SECTION_NAME]["articles"][0]["release_date"] == "25 September 2026"
 
@@ -206,7 +206,7 @@ class TestHtmlFallback:
             ],
         )
 
-        result = scraper.FeedbackScraper(_cfg()).get_latest_articles()
+        result = feedback.FeedbackScraper(_cfg()).get_latest_articles()
 
         assert SECTION_NAME in result
         assert result[SECTION_NAME]["articles"][0]["url"] == "/hc/en-us/articles/999-html-fallback"
@@ -215,7 +215,7 @@ class TestHtmlFallback:
     def test_use_api_false_skips_api(self, monkeypatch):
         session = _install(monkeypatch, [("/hc/en-us/categories/kb", FakeResponse(200, text=KB_HTML))])
 
-        result = scraper.FeedbackScraper(_cfg(use_api=False)).get_latest_articles()
+        result = feedback.FeedbackScraper(_cfg(use_api=False)).get_latest_articles()
 
         assert SECTION_NAME in result
         assert all("/api/v2/" not in call["url"] for call in session.calls)
@@ -223,7 +223,7 @@ class TestHtmlFallback:
     def test_section_without_section_id_falls_back(self, monkeypatch):
         _install(monkeypatch, [("/hc/en-us/categories/kb", FakeResponse(200, text=KB_HTML))])
 
-        result = scraper.FeedbackScraper(_cfg(section_id=None)).get_latest_articles()
+        result = feedback.FeedbackScraper(_cfg(section_id=None)).get_latest_articles()
 
         assert SECTION_NAME in result
 
@@ -231,25 +231,25 @@ class TestHtmlFallback:
 class TestRateLimit:
     def test_429_waits_for_retry_after(self, monkeypatch):
         sleeps = []
-        monkeypatch.setattr(scraper.time, "sleep", lambda seconds: sleeps.append(seconds))
+        monkeypatch.setattr(feedback.time, "sleep", lambda seconds: sleeps.append(seconds))
         responses = [
             FakeResponse(429, {}, headers={"retry-after": "3"}),
             FakeResponse(200, SECTION_JSON),
         ]
         _install(monkeypatch, [(_section_route()[0], lambda: responses.pop(0))])
 
-        result = scraper.FeedbackScraper(_cfg()).get_latest_articles()
+        result = feedback.FeedbackScraper(_cfg()).get_latest_articles()
 
         assert sleeps == [3]
         assert SECTION_NAME in result
 
     def test_429_without_retry_after_uses_backoff(self, monkeypatch):
         sleeps = []
-        monkeypatch.setattr(scraper.time, "sleep", lambda seconds: sleeps.append(seconds))
+        monkeypatch.setattr(feedback.time, "sleep", lambda seconds: sleeps.append(seconds))
         responses = [FakeResponse(429, {}), FakeResponse(200, SECTION_JSON)]
         _install(monkeypatch, [(_section_route()[0], lambda: responses.pop(0))])
 
-        result = scraper.FeedbackScraper(_cfg()).get_latest_articles()
+        result = feedback.FeedbackScraper(_cfg()).get_latest_articles()
 
         assert sleeps and sleeps[0] >= 1
         assert SECTION_NAME in result

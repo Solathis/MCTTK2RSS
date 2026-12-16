@@ -7,8 +7,8 @@ import os
 
 import pytest
 
-import main
-from bili import poster as bili_poster
+import mcttk.pipeline.bili as main
+from mcttk.publish.bili import poster as bili_poster
 
 DRAFT = {
     "ok": True, "state_desc": "已保存草稿", "pending_review": False,
@@ -767,5 +767,5 @@ class TestBiliConfigSummary:
             "enabled": True, "cookie_file": "config/does-not-exist.json",
             "category_id": 26, "submit": "draft", "max_per_run": 3,
         }})
-        assert "tools/bili_login.py" in summary
+        assert "mcttk.tools.bili_login" in summary
         assert "分区 26" in summary

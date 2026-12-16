@@ -7,8 +7,8 @@
 """
 import json
 
-import scraper
-from scraper import (
+import mcttk.news.translator as translator
+from mcttk.news.translator import (
     _clean_translation_value,
     _extract_translation_items,
     _parse_json_response,
@@ -116,7 +116,7 @@ class TestTranslateBlocksParsing:
             captured.update(kwargs)
             return response
 
-        monkeypatch.setattr(scraper, "translate_text", fake_translate)
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
         blocks = translate_blocks(
             _blocks(*[f"text {i}" for i in range(n_texts)]),
             config=_cfg(),

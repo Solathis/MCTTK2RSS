@@ -45,7 +45,7 @@ uv run pytest tests/ -q
 uv run python main.py --dry-run        # 只探测新新闻：不翻译、不发帖、不写状态（默认用这个验证）
 uv run python main.py --scrape-only    # 抓取 + 翻译 + 转换：会真调翻译 API 并写产物与状态
 uv run python main.py --post-only      # 只发 output/ 里还没发的
-uv run python scheduler.py             # 定时循环（容器默认入口）
+uv run python -m mcttk.scheduler             # 定时循环（容器默认入口）
 docker compose config -q               # 编排语法自检
 ```
 
@@ -62,39 +62,51 @@ docker compose config -q               # 编排语法自检
 
 ```
 MCTTK/
-├── main.py                    # 编排器：串联爬取→翻译→转换→发布
-├── scraper.py                 # 爬取与翻译模块（含 Feedback 爬虫）
-├── converter.py               # JSON → BBCode/Markdown/专栏产物 转换器
-├── poster.py                  # MCBBS 发帖兼容入口（旧命令仍可用）
-├── mcbbs/                     # MCBBS 发帖模块（包）
-│   ├── config.py              # 配置默认值、色板与配置加载
-│   ├── login.py               # 登录与验证码
-│   ├── forum.py               # 帖子/版块列表解析与游客探测
-│   ├── records.py             # 帖子记录时间与产物反查
-│   ├── highlight.py           # 高亮、加粗收敛与补高亮流程
-│   ├── identity.py            # 通知专用帖子身份（与高亮记录解耦）
-│   ├── posting.py             # 发帖标题、分类与 BBCode 辅助
-│   ├── poster.py              # MCBBSPoster 会话、上传与发帖方法
-│   ├── models.py              # 发帖与列表数据结构
-│   └── cli.py                 # 独立命令行入口（python -m mcbbs）
-├── bili/                     # B站专栏（包）：投稿器 + 两套正文渲染器
-│   ├── poster.py              # 创作中心 web 接口投稿（cookie 会话 + 图片重托管）
-│   ├── identity.py            # 通知专用稿件身份与摘要快照
-│   ├── html.py                # 渲染器①：老接口的 HTML 正文（真机验证过的路径）
-│   └── opus.py                # 渲染器②：新版编辑器的 eva3 段落正文
-├── utils.py                   # 公共工具：路径常量、MODULE_TYPE_MAP、classify_article_type
-├── notify.py                  # pushrelay 群推送：待审核队列与 inbox 文本生成
-├── log_setup.py               # 日志配置（按天分文件、stdout 落盘、保留天数）
-├── scheduler.py               # 定时调度器（默认每小时运行一次）
+├── main.py                    # 入口：转发到 mcttk.cli
+├── mcttk/                     # 项目代码包
+│   ├── __init__.py
+│   ├── __main__.py            # python -m mcttk
+│   ├── cli.py                 # CLI 入口、运行日志与配置摘要
+│   ├── pipeline/              # 应用层流程编排
+│   │   ├── scrape.py          # 抓取、翻译、转换与保存
+│   │   ├── mcbbs.py           # MCBBS 发帖流程
+│   │   └── bili.py            # B站专栏正文、投稿与补发
+│   ├── scheduler.py           # 定时调度器（默认每小时运行一次）
+│   ├── notify/                # pushrelay 通知
+│   │   ├── config.py          # 开关、目录与摘要配置
+│   │   ├── store.py           # 待推送队列、交付账本与进程间锁
+│   │   ├── delivery.py        # 推送文本、inbox 写入与平台链接选择
+│   │   └── recheck.py         # 发帖登记、漏登记恢复与审核回查
+│   ├── core/
+│   │   ├── config.py           # DEFAULT_CONFIG、深度合并、配置加载与懒加载
+│   │   ├── glossary.py         # 词表加载、术语匹配、注入提示与译名校验
+│   │   ├── http.py             # 请求头/代理构造与 TLS 警告处理
+│   │   ├── log_setup.py       # 日志配置（按天分文件、stdout 落盘、保留天数）
+│   │   └── utils.py           # 路径常量、原子写与公共工具
+│   ├── news/
+│   │   ├── scraper.py         # 官方 API、版本清单与文章页面解析
+│   │   ├── feedback.py        # Feedback 站点抓取与文章处理
+│   │   ├── parser.py          # HTML 到结构化内容块
+│   │   ├── translator.py      # AI 翻译、批量重试与文章摘要
+│   │   └── converter/         # JSON → BBCode/Markdown/专栏产物
+│   │       ├── helpers.py     # 正文限长、块选择等共用辅助
+│   │       ├── markup.py      # BBCode / Markdown 文本转换
+│   │       ├── renderers.py   # BBCode / Markdown 渲染器
+│   │       ├── core.py        # J2MMConverter 主转换器
+│   │       ├── files.py       # JSON 读取与产物落盘
+│   │       └── cli.py         # 转换器命令行入口
+│   ├── publish/
+│   │   ├── mcbbs/             # MCBBS 发帖包：config/login/forum/highlight/identity/poster/cli
+│   │   └── bili/              # B站投稿包：poster/identity/html/opus/wbi
+│   └── tools/                 # 辅助脚本（sync_glossary / bili_login / preview_bili_html / init_state）
 ├── config/                    # 配置目录
 │   ├── config.sample.json     # 配置模板（复制为 config/config.json 后修改）
 │   ├── config.json            # 本地配置（不入库，.gitignore 已忽略）
 │   └── modules_config.json    # 帖子模板模块配置
 ├── glossary/                  # 词表目录
 │   ├── glossary.json          # 手写术语覆盖层（入库）
-│   ├── glossary.auto.json     # 自动词表层（tools/sync_glossary.py 生成，不入库）
+│   ├── glossary.auto.json     # 自动词表层（mcttk/tools/sync_glossary.py 生成，不入库）
 │   └── glossary.auto.index.json # 词表溯源索引（同上，仅供人工查阅）
-├── tools/                     # 辅助脚本（sync_glossary.py 同步词表；bili_login.py 扫码取 cookie；preview_bili_html.py 预览专栏排版；init_state.py 初始化测试状态）
 ├── tests/                     # 单元测试（pytest）
 ├── docs/                      # 文档
 │   ├── USAGE.md               # 完整用法与全部配置项
@@ -194,20 +206,20 @@ MCTTK/
 
 ### 布局与依赖方向
 
-- 仓库以**平铺布局**为主：通用模块在根目录，没有 `src/`；只有成组的专用模块才建包
-  （目前有 `bili/` 与 `mcbbs/`）。新增通用模块放根目录，平台专用模块放对应包内。
-- 依赖方向单一：`main` → `scraper` / `converter` / `poster` → `utils` / `log_setup`。
-  反向导入（`scraper` 里 import `main`）一律禁止。
-- 新增公共逻辑先看 `utils.py` 是否已有；同一段逻辑出现第二次就抽出去。
+- 全部代码收在 `mcttk/` 包里，根目录只留 `main.py` 入口；按领域分为 `core/`（日志与工具）、
+`news/`（抓取与转换）、`publish/`（MCBBS / B站）、`notify/`（通知）与 `tools/`（辅助脚本）。
+- 依赖方向单一：`cli` → `pipeline` → `news` / `publish` / `notify` → `core`。反向导入（例如 `news` 里
+  import `cli`）一律禁止。
+- 新增公共逻辑先看 `mcttk/core/utils.py` 是否已有；同一段逻辑出现第二次就抽出去。
 - 不为单个调用点造抽象：没有第二个使用者的"预留扩展点"不进代码。
 
 ### 配置
 
-- 优先级：`scraper.DEFAULT_CONFIG` → `config/config.json`（`_deep_merge` 覆盖）→ 环境变量
+- 优先级：`mcttk.core.config.DEFAULT_CONFIG` → `config/config.json`（`_deep_merge` 覆盖）→ 环境变量
   → CLI 参数。
 - **禁止在模块顶层求值 `load_config()` / `load_glossary()`**（import 就联网/读盘，测试无法
   注入）。用懒加载，需要注入的公开函数保留 `config=None` / `glossary=None` 参数。
-- 新增或修改配置项必须同时改齐**五处**：`config/config.sample.json`、`scraper.DEFAULT_CONFIG`、
+- 新增或修改配置项必须同时改齐**五处**：`config/config.sample.json`、`mcttk.core.config.DEFAULT_CONFIG`、
   `docs/USAGE.md` 的配置章节、`tests/test_config_json.py` 的结构断言，以及本机的
   `config/config.json`（补键但保留本地值）。
 - `config/config.json`、`.env` 永不入库；`.env.sample` 只放变量名和说明。`.gitignore` 只挡
@@ -215,14 +227,14 @@ MCTTK/
 
 ### 路径
 
-- 统一从 `utils.PROJECT_ROOT` / `utils.CONFIG_DIR` / `utils.GLOSSARY_DIR` 取路径，不要各模块
+- 统一从 `mcttk.core.utils.PROJECT_ROOT` / `CONFIG_DIR` / `GLOSSARY_DIR` 取路径，不要各模块
   自己写 `os.path.dirname(__file__)`；路径拼接用 `os.path.join`。
 - 判断"文件是否存在"用 `os.path.isfile`：Docker 挂载一个不存在的文件会在容器里建成同名目录，
   `exists()` 会把这种情况当成功。
 
 ### 日志与异常
 
-- 统一走 `log_setup`（`log_info` / `log_warning` / `log_error` / `log_debug` / `log_section`），
+- 统一走 `mcttk.core.log_setup`（`log_info` / `log_warning` / `log_error` / `log_debug` / `log_section`），
   不要用 `print`。
 - 异常不许静默吞掉：能精确捕获 `requests.RequestException` 就不要裸 `except Exception`；
   确认可以放行的写 `# noqa: BLE001` 并说明原因。
@@ -242,7 +254,7 @@ MCTTK/
 - 术语只做「命中注入」，不要在提示词里塞整份词表。改提示词必须同步
   `config/config.sample.json` 的 `prompts` 段，并说明"原来的提示词为什么不够"。
 - `glossary/glossary.json` 是手写覆盖层（入库，人工优先）；`glossary.auto*.json` 由
-  `tools/sync_glossary.py` 生成（不入库，不要手改）。
+  `mcttk/tools/sync_glossary.py` 生成（不入库，不要手改）。
 
 ### 类型与依赖
 
@@ -276,26 +288,37 @@ MCTTK/
 
 ## 代码地图：模块说明
 
-### utils.py
+### mcttk/pipeline/
+
+- `scrape.py` — `run_scrape` 及来源筛选、状态文件、单篇处理
+- `mcbbs.py` — `run_post` / `run_post_only` 及补发队列、待补高亮
+- `bili.py` — B站正文产物选择、`run_post_bili` / `run_post_only_bili`
+
+### mcttk/core/utils.py
 
 - `classify_article_type(title, *, chinese, commentary, fallback)` — 统一的文章类型分类函数，供 scraper / converter / poster 共用
 - `load_dotenv(project_dir)` — 加载 `.env` 文件到环境变量
 - `MODULE_TYPE_MAP` — 模块 ID 到文章类型的映射表
 
-### scraper.py
+### mcttk/news/scraper.py
 
 - `get_latest_news_list()` — 从官方 API 获取新闻列表（按 URL 去重）
 - `get_java_news_from_manifest()` — 从 Mojang Piston 版本清单补齐 Java 版本日志候选
 - `classify_news_type(title)` — 根据标题判断新闻类型
 - `parse_article_page(url)` — 解析文章页面，提取结构化内容块
-- `translate_text(text, response_schema=...)` — 调用 AI API 翻译单段文本（支持词汇表与结构化输出）
-- `translate_blocks(blocks)` — 批量翻译内容块（支持并发，兼容多种返回格式）
 - `process_article(news_item)` — 完整处理单篇官方 API 文章
-- `FeedbackScraper` — Feedback 网站爬虫类（使用 curl_cffi 绕过 Cloudflare）
-- `process_feedback_news(news_item, config)` — 完整处理单篇 Feedback 文章
 - `save_article_json(data, save_dir)` — 安全保存 JSON（自动处理文件名冲突）
 
-### converter.py
+### mcttk/news/translator.py / parser.py / feedback.py
+
+- `translate_text(text, response_schema=...)` — 调用 AI API 翻译单段文本（支持词汇表与结构化输出）
+- `translate_blocks(blocks)` — 批量翻译内容块（支持并发，兼容多种返回格式）
+- `summarize_translated(blocks)` — 把整篇译文压成摘要
+- `extract_blocks_in_order(container, blocks)` — 把 HTML 容器解析为结构化内容块
+- `FeedbackScraper` — Feedback 网站爬虫类（使用 curl_cffi 绕过 Cloudflare）
+- `process_feedback_news(news_item, config)` — 完整处理单篇 Feedback 文章
+
+### mcttk/news/converter/
 
 - `J2MMConverter` — 主转换器类
   - `convert_to_bbcode(json_data)` — 转为 MCBBS BBCode 格式
@@ -305,13 +328,13 @@ MCTTK/
 也可独立使用：
 
 ```bash
-python converter.py news_xxx.json            # 同时输出 .txt 和 .md
-python converter.py --batch ./output/        # 批量转换目录
-python converter.py news.json --bbcode-only  # 仅输出 BBCode
-python converter.py news.json --markdown-only
+python -m mcttk.news.converter news_xxx.json            # 同时输出 .txt 和 .md
+python -m mcttk.news.converter --batch ./output/        # 批量转换目录
+python -m mcttk.news.converter news.json --bbcode-only  # 仅输出 BBCode
+python -m mcttk.news.converter news.json --markdown-only
 ```
 
-### mcbbs/（MCBBS 发帖）
+### mcttk/publish/mcbbs/（MCBBS 发帖）
 
 - `MCBBSPoster` — 发帖器类
   - `login()` — 登录 MCBBS（验证码流程内最多尝试 5 次；整体登录失败会按 `retry.login` 换新会话重试）
@@ -329,10 +352,9 @@ python converter.py news.json --markdown-only
   - `highlight_status(records)` — 记录与站点现状逐条对照（只读）
 - `probe_thread(base, tid)` — 游客视角探测帖子是否可见（`ThreadProbe.visible` 为
   `True`/`False`/`None` 探测失败），顺带取出面包屑里的版块 `fid` 与版块名，用于排除回收区
-- 实现按职责拆在 `mcbbs/` 包内；根目录 `poster.py` 只保留旧命令与旧导入路径的兼容入口，
-  新代码请直接从 `mcbbs` 导入。
+- 实现按职责拆在 `mcttk/publish/mcbbs/` 包内，独立入口是 `python -m mcttk.publish.mcbbs`。
 
-### bili/poster.py
+### mcttk/publish/bili/poster.py
 
 - `BilibiliPoster` — 专栏投稿器（cookie 会话，走创作中心 web 接口）
   - `check_login()` — 校验 `SESSDATA` / `bili_jct` 是否还能用（顺带缓存 WBI 签名用的键）
@@ -345,37 +367,37 @@ python converter.py news.json --markdown-only
   - `find_recent_article(title)` — 只读回查创作中心稿件列表（标题 + 最近 15 分钟），
     发布接口报错时用来判断「稿件到底生成没有」：`create/opus` 会先建稿件再回结果，
     实测返回 `-504` 时稿件已经进待审核
-  - `list_articles()` — 读取创作中心稿件列表，供 `notify.py` 回查审核状态与对外地址
+- `list_articles()` — 读取创作中心稿件列表，供 `mcttk/notify/recheck.py` 回查审核状态与对外地址
   - `upload_bfs_image(data)` / `rehost_opus_images(paragraphs)` — 段模型正文图片上传（带宽高体积）
   - `post_news_file(stem, json, content_path, cover_path)` — 单篇完整投稿，按 `renderer` 分派
 - `load_cookies(cfg)` — 取登录凭据：环境变量优先于 `config/bili_cookies.json`
 - `build_opus_draft_arg(...)` / `build_opus_publish_payload(...)` — 两个请求体的纯函数构造器
 
-### bili/html.py / bili/opus.py
+### mcttk/publish/bili/html.py / mcttk/publish/bili/opus.py
 
 专栏有两套互斥的正文形态，各一个渲染器（纯函数，不联网）：
 
 | 模块 | 产出 | 用于 |
 | --- | --- | --- |
-| `bili/html.py` | HTML 字符串（`p/h1/ul/figure/a/strong`） | 老接口 `creative/draft/addupdate`，已真机投稿验证 |
-| `bili/opus.py` | `opus.content.paragraphs` 段数组 | 新版编辑器 `dynamic/feed/article/draft/add`（存草稿）+ `dynamic/feed/create/opus`（发布），两条都已真机验证 |
+| `mcttk/publish/bili/html.py` | HTML 字符串（`p/h1/ul/figure/a/strong`） | 老接口 `creative/draft/addupdate`，已真机投稿验证 |
+| `mcttk/publish/bili/opus.py` | `opus.content.paragraphs` 段数组 | 新版编辑器 `dynamic/feed/article/draft/add`（存草稿）+ `dynamic/feed/create/opus`（发布），两条都已真机验证 |
 
-两者都由 `converter.J2MMConverter` 组装：`convert_to_bili_html()` / `convert_to_bili_opus()`。
+两者都由 `mcttk.news.converter.J2MMConverter` 组装：`convert_to_bili_html()` / `convert_to_bili_opus()`。
 头尾模块同样先按 `platform` 过滤、再压成 Markdown 交给各自渲染器，所以两边的段落边界一致
 （同一篇的引用块、列表、双语降级位置完全相同，只有承载格式不同）。
 
 **超链接策略**：只保留项目署名 `github.com/jiubook/MCTTK`，其余外链一律降级成纯文本
-（地址留在正文里可复制，文字就是地址时只留一次）。降级后留哪一半由 `bili/__init__.py` 的
+（地址留在正文里可复制，文字就是地址时只留一次）。降级后留哪一半由 `mcttk/publish/bili/__init__.py` 的
 三个 `LINK_KEEP_*` 决定：模块模板里一个地址只出现一次，留 `文字（URL）`；双语正文里同一个
 地址译文、原文各出现一次，译文留文字、原文留地址。原因是 B站 图文里点外链先进「离开 B站」
-的拦截页（实测），正文十几个外链等于十几个提示页。策略写在 `bili/__init__.py` 的
+的拦截页（实测），正文十几个外链等于十几个提示页。策略写在 `mcttk/publish/bili/__init__.py` 的
 `SIGNATURE_HOST` / `SIGNATURE_PATH` 与 `degrade_link()`，两套渲染器共用。
 
 **正文字数上限**：B站 专栏正文最多 100000 字（`bilibili.max_body_chars`，`0` = 不限）。
-超限时 `converter._fit_body_limit()` 从**文末**开始**整块**丢英文原文——不截断译文、不在
+超限时 `mcttk.news.converter._fit_body_limit()` 从**文末**开始**整块**丢英文原文——不截断译文、不在
 一段中间切、丢到刚好压回上限为止；只剩译文仍超限时按「能丢的都丢」产出并告警。字数口径由
-`bili/html.html_char_count()` 与 `bili/opus.opus_char_count()` 各自估算，两套产物的落盘
-产物都已经在限内（`main._ensure_bili_content` 发现老产物超限会重渲）。
+`mcttk.publish.bili.html.html_char_count()` 与 `mcttk.publish.bili.opus.opus_char_count()` 各自估算，
+两套产物的落盘产物都已经在限内（`mcttk.cli._ensure_bili_content` 发现老产物超限会重渲）。
 **免裁小节**（`bilibili.keep_bilingual_headings`）不参与裁剪：官方更新日志的落款小节
 （`Get the Release` / `Get the Snapshot` 等）里是服务器 jar、漏洞追踪器、反馈网站的地址，
 而地址只写在英文原文副本上（见上一段），从文末丢原文时正好先丢这一节。
@@ -383,32 +405,32 @@ python converter.py news.json --markdown-only
 **原文刷灰**：段模型的原文对照（引用框、列表项第二行、英文原标题）用 `color` 写成
 `#c9ccd0` 的灰色（编辑器取色板里的 `--Ga3`），译文保持默认色；HTML 版没有颜色能力
 （内联样式会被编辑器剥掉）。
-灰度常量是 `bili/opus.py::ORIGINAL_COLOR`。
+灰度常量是 `mcttk/publish/bili/opus.py::ORIGINAL_COLOR`。
 
 投稿前先看排版（近似样式，正式排版由专栏编辑器决定）：
 
 ```bash
-uv run python tools/preview_bili_html.py                 # 默认 HTML 渲染器
-uv run python tools/preview_bili_html.py --renderer opus  # 看段模型渲染出来是什么样
-uv run python tools/preview_bili_html.py --no-modules     # 不带头尾模块，只看正文
+uv run python -m mcttk.tools.preview_bili_html                 # 默认 HTML 渲染器
+uv run python -m mcttk.tools.preview_bili_html --renderer opus  # 看段模型渲染出来是什么样
+uv run python -m mcttk.tools.preview_bili_html --no-modules     # 不带头尾模块，只看正文
 ```
 
 也可独立使用：
 
 ```bash
-python poster.py                          # 发布所有未发布的文件
-python poster.py --dry-run                # 预览模式
-python poster.py news_Minecraft_xxx       # 发布指定文件
-python poster.py --no-image               # 跳过图片上传
-python poster.py --no-json                # 跳过 JSON 附件
+python -m mcttk.publish.mcbbs                          # 发布所有未发布的文件
+python -m mcttk.publish.mcbbs --dry-run                # 预览模式
+python -m mcttk.publish.mcbbs news_Minecraft_xxx       # 发布指定文件
+python -m mcttk.publish.mcbbs --no-image               # 跳过图片上传
+python -m mcttk.publish.mcbbs --no-json                # 跳过 JSON 附件
 ```
 
-### tools/init_state.py
+### mcttk/tools/init_state.py
 
 测试辅助工具。运行后列出所有当前新闻，选择保留一条不标记为已处理，其余全部标记为已处理，避免测试时触发全量翻译。
 
 ```bash
-uv run python tools/init_state.py
+uv run python -m mcttk.tools.init_state
 ```
 
 ## 代码地图：数据处理流程
@@ -489,7 +511,7 @@ PR 描述必须包含五段，缺一段就是不合格 PR：
 | `ci.yml` | PR 到 `main`、push 到 `main` / `ruffcheck`，以及被 `release.yml` 复用 | `ruff check` + `pytest` |
 | `release.yml` | 推 `v*` tag | 门禁 → 推 GHCR → 离线包 → Release |
 
-**定时抓取不在 GitHub Actions 里跑**：日常运行交给容器里的 `scheduler.py`
+**定时抓取不在 GitHub Actions 里跑**：日常运行交给容器里的 `python -m mcttk.scheduler`
 （`docker compose up -d` 之后的默认入口，`MCTTK_INTERVAL` 控制间隔）。仓库里有一个
 `scrape.yml.BAK`，它是早期用 Actions 定时跑抓取的备份文件 —— GitHub 不认 `.BAK` 后缀，
 所以它不会触发任何任务，改它也不会有任何效果。

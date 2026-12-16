@@ -9,8 +9,8 @@ import time
 import pytest
 import requests
 
-from bili import poster as bili_poster
-from bili.poster import (
+from mcttk.publish.bili import poster as bili_poster
+from mcttk.publish.bili.poster import (
     BilibiliPoster,
     BiliError,
     _assert_public_url,

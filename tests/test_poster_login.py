@@ -5,10 +5,10 @@ import time
 import pytest
 import requests
 
-import mcbbs.login as mcbbs_login
-from mcbbs.config import DEFAULT_LOGIN_RETRY, LOGIN_TIMEOUT, load_poster_config
-from mcbbs.login import LoginRejected, LoginRetryable, _login_with_captcha, _scrub_login_html
-from mcbbs.poster import MCBBSPoster
+import mcttk.publish.mcbbs.login as mcbbs_login
+from mcttk.publish.mcbbs.config import DEFAULT_LOGIN_RETRY, LOGIN_TIMEOUT, load_poster_config
+from mcttk.publish.mcbbs.login import LoginRejected, LoginRetryable, _login_with_captcha, _scrub_login_html
+from mcttk.publish.mcbbs.poster import MCBBSPoster
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"

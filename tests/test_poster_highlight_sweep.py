@@ -425,7 +425,7 @@ class TestTidResolution:
         assert record["tid_source"] == "标题匹配"
         assert session.posts[0][1]["data"]["moderate[]"] == "6900"
 
-    def test_falls_back_to_newest_tid_when_title_changed(self, tmp_path, monkeypatch):
+    def test_does_not_guess_newest_tid_when_title_changed(self, tmp_path, monkeypatch):
         monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
         html = _list_html((6901, "标题被版主改过"), (6700, "旧帖子"))
         session = SweepSession(list_html=html)
@@ -437,8 +437,22 @@ class TestTidResolution:
         _make_poster(session).process_pending_highlights(path)
 
         record = _read_records(path)["news_x"]
-        assert record["tid"] == 6901
-        assert record["tid_source"] == "列表新增兜底"
+        assert record["tid"] is None
+        assert record["attempts"] == 1
+
+    def test_duplicate_titles_are_not_claimed(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", _visible)
+        html = _list_html((6901, "原始标题"), (6900, "原始标题"))
+        session = SweepSession(list_html=html)
+        path = _write_records(tmp_path, {
+            "news_x": _record(tid=None, url="", title="原始标题"),
+        })
+
+        _make_poster(session).process_pending_highlights(path)
+
+        record = _read_records(path)["news_x"]
+        assert record["tid"] is None
+        assert record["attempts"] == 1
 
     def test_missing_tid_counts_attempt_and_waits(self, tmp_path, monkeypatch):
         html = _list_html((6700, "旧帖子"))

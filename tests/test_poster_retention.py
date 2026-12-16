@@ -324,6 +324,18 @@ class TestIndexHistoryAgeGate:
         assert stats["expired"] == 1
         assert stats["recorded"] == 0
 
+    def test_forum_list_failure_skips_staleness_checks(self, tmp_path):
+        poster_obj = self._poster(tmp_path, "2026-05-05T15:34:00Z")
+
+        def boom(pages=3):
+            raise requests.RequestException("forum list down")
+
+        poster_obj.fetch_forum_threads = boom
+        stats = poster_obj.index_history(str(tmp_path))
+
+        assert stats["expired"] == 0
+        assert stats["recorded"] == 1
+
     def test_registers_recent_artifact(self, tmp_path):
         recent = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 86400))
         poster_obj = self._poster(tmp_path, recent)

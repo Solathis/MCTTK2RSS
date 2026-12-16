@@ -433,8 +433,8 @@ def _fit_body_limit[Body](build: Callable[[list[dict]], Body], count: Callable[[
     return artifact, dropped
 
 
-def _bili_lead_summary(json_data: dict) -> str:
-    """专栏开头那句话摘要的纯文本，没有 translated_summary 时返回空串。
+def _lead_summary(json_data: dict) -> str:
+    """文章开头那句话摘要的纯文本，没有 translated_summary 时返回空串。
 
     为什么在最前面：B站「动态-专栏」只预览开头约 90 字，署名模块与标题都在它后面，
     摘要不放第一个，预览里就只剩千篇一律的 AI 提示。老 JSON 没有这个字段（没重跑翻译），
@@ -445,6 +445,19 @@ def _bili_lead_summary(json_data: dict) -> str:
     `[url=…]` / `[b]` 会被当成排版指令。
     """
     return str(json_data.get("translated_summary") or "").strip()
+
+
+def _bbcode_lead_summary(json_data: dict) -> str:
+    """MCBBS 版摘要：纯文本单行，方括号转成全角，避免被论坛当成 BBCode。
+
+    摘要来自模型输出，不是模块模板；出现 `[url=…]` 这类文字时只能当普通字符显示，
+    不能让论坛把它解析成排版指令。
+    """
+    lead = re.sub(r"\s+", " ", _lead_summary(json_data)).strip()
+    if not lead:
+        return ""
+    lead = lead.replace("[", "［").replace("]", "］")
+    return f"[b]摘要：[/b]{lead}"
 
 
 # ── BBCode 渲染器 ───────────────────────────────────
@@ -695,6 +708,10 @@ class J2MMConverter:
         parts = []
         article_type = _detect_article_type(json_data.get('title', ''))
 
+        lead = _bbcode_lead_summary(json_data)
+        if lead:
+            parts.append(lead)
+
         for m in self._get_modules('start', article_type):
             parts.append(m.get('bbcode_content') or m['content'])
 
@@ -737,6 +754,10 @@ class J2MMConverter:
         blocks = json_data.get('blocks', [])
         parts = []
         article_type = _detect_article_type(json_data.get('title', ''))
+
+        lead = _lead_summary(json_data)
+        if lead:
+            parts.append(f"**摘要：**{lead}")
 
         for m in self._get_modules('start', article_type):
             md_content = m.get('markdown_content')
@@ -802,7 +823,7 @@ class J2MMConverter:
         """按给定 blocks 拼一整篇专栏 HTML（裁剪时会被反复调用，必须无副作用）。"""
         parts = []
 
-        lead = _bili_lead_summary(json_data)
+        lead = _lead_summary(json_data)
         if lead:
             parts.append(markdown_to_html(f"**摘要：**{lead}"))
 
@@ -862,7 +883,7 @@ class J2MMConverter:
         """按给定 blocks 拼一整篇专栏段落（裁剪时会被反复调用，必须无副作用）。"""
         doc = OpusDocument()
 
-        lead = _bili_lead_summary(json_data)
+        lead = _lead_summary(json_data)
         if lead:
             doc.text(f"**摘要：**{lead}", markdown=True)
 

@@ -426,10 +426,50 @@ class TestJ2MMConverter:
         assert conv._get_modules("end") == []
         assert conv._get_modules("custom") == []
 
-    def test_summary_is_bilibili_only(self):
-        """摘要是专栏专属：论坛的 BBCode / Markdown 产物里不能出现。"""
+    def test_summary_leads_bbcode_before_start_modules(self):
+        """MCBBS 摘要排在署名模块之前，是帖子最开头的一段。"""
+        modules = {
+            "default_modules": [{
+                "id": "module_sign", "position": "start", "order": 1, "enabled": True,
+                "platform": "mcbbs", "content": "【本文Ai翻译及Ai排版借助了：工具】",
+            }],
+            "custom_modules": [],
+        }
         data = self._make_data()
         data["translated_summary"] = "26.4 快照 9 加入数据驱动发射器。"
+        out = J2MMConverter(modules).convert_to_bbcode(data)
 
-        assert "摘要" not in self.conv.convert_to_bbcode(data)
-        assert "摘要" not in self.conv.convert_to_markdown(data)
+        assert out.startswith("[b]摘要：[/b]26.4 快照 9 加入数据驱动发射器。")
+        assert out.index("摘要：") < out.index("【本文Ai翻译及Ai排版借助了")
+
+    def test_summary_leads_markdown_before_start_modules(self):
+        modules = {
+            "default_modules": [{
+                "id": "module_sign", "position": "start", "order": 1, "enabled": True,
+                "platform": "mcbbs", "content": "【本文Ai翻译及Ai排版借助了：工具】",
+            }],
+            "custom_modules": [],
+        }
+        data = self._make_data()
+        data["translated_summary"] = "26.4 快照 9 加入数据驱动发射器。"
+        out = J2MMConverter(modules).convert_to_markdown(data)
+
+        assert out.startswith("**摘要：**26.4 快照 9 加入数据驱动发射器。")
+        assert out.index("摘要：") < out.index("【本文Ai翻译及Ai排版借助了")
+
+    def test_summary_square_brackets_become_fullwidth_in_bbcode(self):
+        """摘要是生成文本：方括号转全角，避免被论坛当成 BBCode 解析。"""
+        data = self._make_data()
+        data["translated_summary"] = "[b]粗[/b] [url=https://a.com]工具[/url]"
+        out = self.conv.convert_to_bbcode(data)
+
+        assert "[b]摘要：[/b]［b］粗［/b］ ［url=https://a.com］工具［/url］" in out
+        assert "[url=https://a.com]" not in out
+
+    def test_without_summary_has_no_lead(self):
+        """老 JSON 没有 translated_summary：照旧开头，不补造也不报错。"""
+        out_bb = self.conv.convert_to_bbcode(self._make_data())
+        out_md = self.conv.convert_to_markdown(self._make_data())
+
+        assert "摘要：" not in out_bb
+        assert "摘要：" not in out_md

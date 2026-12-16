@@ -268,26 +268,59 @@ cookie 过期（投稿报 `-101` / `-111`）时重跑一次即可。然后在 `c
 `bilibili.max_per_run`（默认 3）对全流程和 `--post-only` 都生效：单次运行最多投这么多篇，
 剩下的下次运行再投（全流程只投当批新文章，补投用 `--post-only`）。
 
-**审核通过后的群推送（pushrelay）**：`notify.enabled` 打开后，B站专栏投稿成功（`submit: "publish"`，
-草稿不算）不会立刻推送，而是先登记到 `output/.notify_pending.json`。下一轮运行（全流程或
-`--post-only`，默认每小时一次）会先回查创作中心稿件列表，只有确认 `state` 为已发布（`0`/`1`）
-才把「标题 + 摘要 + 短链接」写入 `output/notify/inbox/<stem>.txt`；待审核（`-2`）留在队列，
-未通过/已删除（`-1`/`-4`）丢弃并记日志。回查放在本轮投稿之前，所以当轮刚投的文章一定等到下一轮
-确认；`--dry-run` / `--scrape-only` 不回查。缺 B站 cookie 时保留队列并告警。推送文本样例：
+**审核通过后的群推送（pushrelay）**：`notify.enabled` 打开后，MCBBS 发帖成功与 B站专栏投稿成功
+（`submit: "publish"`，草稿不算）都不会立刻推送，而是先按文章 stem 登记到
+`output/.notify_pending.json`（同一篇文章在两个平台的条目会合并）。下一轮运行（全流程或
+`--post-only`，默认每小时一次）会分别确认：
+
+- MCBBS：匿名探测帖子页，确认帖子已过审可见；
+- B站：回查创作中心稿件列表，确认 `state` 为已发布（`0`/`1`）。
+
+**任一平台确认可见/发布就写** `output/notify/inbox/<stem>.txt`，把「标题 + 摘要 + 短链接」发出去；
+如果同一篇文章在另一个平台也发布过但仍在审核，它的短链接会一并附上，至少有一条能正常打开。
+两个平台都还在审核时留在队列；B站未通过/已删除（`-1`/`-4`）时若还有 MCBBS 条目就继续等 MCBBS
+过审，否则丢弃并记日志。MCBBS 响应没拿到 tid 时靠 `.mcbbs_threads.json` 的帖子记录补链接后再探测。
+回查放在本轮发布之前，所以当轮刚发的文章一定等到下一轮确认；`--dry-run` / `--scrape-only` 不回查。
+缺 B站 cookie 时 B站状态本轮不更新，但 MCBBS 条目仍按匿名探测处理。推送文本样例：
 
 ```text
-【B站专栏更新】
-Minecraft: 基岩版 26.70 更新日志
+【幻翼块讯 更新】
+Minecraft 26.4.1 候选版本 3 [AI翻译]
 
-基岩版 26.70《至深寒意》上线：……
+Minecraft 26.4.1 候选版本 3 已发布，包含多项崩溃与性能修复。
 
-bilibili.com/opus/1279693816615403525
+bilibili.com/opus/1282099432102297605
+mcbbs.co/thread-6969-1-1.html
 ```
+
+只有一个平台发布成功（或被过滤掉另一个平台）时，链接区只有那一行；两个平台都有链接时按
+「B站在前、MCBBS 在后」各占一行。抬头统一为 `【幻翼块讯 更新】`。
+
+注意：
+
+- 同一篇文章的链接只在**第一次**写入 inbox 时合并，且不会改写已经写入的消息。若首次写入后另一个
+  平台才发布/过审：
+  - `<stem>.txt` 仍在 inbox：`write_inbox` 会跳过写入并清掉新登记的条目，后来平台的链接不会进入旧消息；
+  - 文件已被 pushrelay 取走：后来平台过审后会再次写入同名 `<stem>.txt`，是否再发一条群消息取决于
+    pushrelay 的消费与发送时机；先检查 inbox / sent，再决定是否需要人工补发。
+- 独立运行 `python poster.py` 发帖成功也会登记通知；其 `--dir` 必须与 `output.save_dir` 一致，否则通知
+  条目写在 `--dir` 下，例行回查不会读取。目录不一致时，把该目录下的 `.notify_pending.json` 与
+  `.mcbbs_threads.json`、`notify/` 移到 `output.save_dir` 对应位置（或调整配置）后再跑回查。
+- 手动运行与定时任务可能重叠；队列读改写和交付前校验由进程间锁串行化。
+- 回滚到不支持 MCBBS 通知的旧版本前，先确认 `.notify_pending.json` 里没有仍待处理的 MCBBS-only 条目，
+  必要时备份或清理，旧版本不会消费它们。
+- MCBBS 响应为 `(需审核)` 且没有 tid 时，链接靠发帖时写入的 `.mcbbs_threads.json` 补；高亮关闭或文章
+  类型没有有效高亮颜色时不会生成该记录，这类条目即使帖子已公开也会继续等待。单轮探测有总时限，
+  超时的条目留到下轮，并会被轮转到未超时条目之后。
 
 链接去掉协议头与 `www.`（实测 QQ 主动消息带 `http://` / `https://` 可能被拒）。MCTTK 只负责写
 `output/notify/inbox/`，目标群、凭据、发送节奏都由 pushrelay 侧配置：pushrelay 容器需要把
 `MCTTK/output/notify` 挂到 `/notify`，并在自己的 `jobs.json` 加一条 `"type": "inbox"` 任务。
-`--bili-backfill` 补投的历史文章同样会经过这一审核确认队列。`--publish` 只限制本轮投稿目标，不限制通知回查：只要 `notify.enabled` 为 true 且队列里还有待审核条目，`--publish mcbbs` 也会用 B站 cookie 回查并写入 B站群推送文本（`bilibili.enabled: false` 同样不阻止回查）。只想暂停后续通知、保留 MCBBS 投稿时，把 `notify.enabled` 设为 false；该开关只停止后续登记与回查，不会清除或阻止发送已写入 `output/notify/inbox/` 的文件，要立即停发还需暂停 pushrelay 的 inbox 扫描任务（并自行决定是否清理未发送文件）。
+`--bili-backfill` 补投的历史文章同样会经过这一审核确认队列。`--publish` 只限制本轮投稿目标，不限制
+通知回查：只要 `notify.enabled` 为 true 且队列里还有待审核条目，`--publish mcbbs` 也会回查并写入
+对应平台的群推送文本（`bilibili.enabled: false` 同样不阻止回查已有的 B站条目）。只想暂停后续通知、
+保留发帖时，把 `notify.enabled` 设为 false；该开关只停止后续登记与回查，不会清除或阻止发送已写入
+`output/notify/inbox/` 的文件，要立即停发还需暂停 pushrelay 的 inbox 扫描任务（并自行决定是否清理未发送文件）。
 
 也可以通过 `.env` 文件或环境变量传入敏感信息（优先级高于 config.json）：
 
@@ -325,7 +358,7 @@ python main.py --publish bilibili
 # 把 B站专栏里积压的历史文章补投出去（跳过首次基线，配合 --post-only）
 python main.py --post-only --publish bilibili --bili-backfill
 
-# 只投 MCBBS（启用 notify 时仍会回查并写入 B站通知；notify.enabled=false 只停后续通知，已写入 inbox 的文件仍需暂停 pushrelay 的 inbox 任务才会停发）
+# 只投 MCBBS（启用 notify 时仍会回查待审核推送；notify.enabled=false 只停后续通知，已写入 inbox 的文件仍需暂停 pushrelay 的 inbox 任务才会停发）
 python main.py --publish mcbbs
 
 # 完全不发布
@@ -609,25 +642,28 @@ B站 专栏正文有 **100000 字**硬上限（编辑器直接拒绝超长正文
   不会触发重建（产物已经合规），想让英文原文回来就删掉产物再投。
 - 裁剪只作用于专栏产物：`.txt`（BBCode）与 `.md` 仍是完整双语，论坛那边不受影响。
 
-### 专栏开头摘要
+### 开头摘要
 
 B站「动态-专栏」只预览正文开头约 90 字（实测 93 字，见
 [`archive/2026-11-19-bilibili专栏-开头摘要实测.txt`](archive/2026-11-19-bilibili专栏-开头摘要实测.txt)），
 署名模块排在最前面时，读者每次看到的都是同一句「本文 AI 翻译……」提示，正文一个字都露不出来。
-所以**专栏**正文最前面会加一行 `摘要：…`（粗体标签 + 一句中文摘要）。这一行只由
-`convert_to_bili_html` / `convert_to_bili_opus` 产出，MCBBS 的 BBCode / Markdown 里没有摘要。
+所以 MCBBS 与 B站专栏正文最前面都会加一行 `摘要：…`（粗体标签 + 一句中文摘要）：
+`convert_to_bbcode` 输出 `[b]摘要：[/b]…`，`convert_to_markdown` 输出 `**摘要：**…`，
+`convert_to_bili_html` / `convert_to_bili_opus` 输出粗体标签。
 
 - **怎么生成**：翻译全部完成后，把标题 + 译文（跳过图片/代码块，最多 `summary.input_max_chars` 字）
   发给同一个翻译 API 总结一句，写进 JSON 的 `translated_summary` 字段。摘要只在 Python 侧联网时
-  才可能生成，转换器不联网，所以不能等排版时再算。`bilibili.enabled` 为 `false` 时**完全不生成**——
-  摘要没有使用者，不为每篇文章白花一次调用。
+  才可能生成，转换器不联网，所以不能等排版时再算。`bilibili.enabled` 与 `mcbbs.enabled` 都为
+  `false` 时**完全不生成**——摘要没有使用者，不为每篇文章白花一次调用。
 - **兜底**：摘要请求失败（含 `translate_text` 兜不住的请求异常）、返回为空，或 `summary.enabled`
   为 `false` 时，退回本地截取：优先正文前几段 `p` 块，整篇只有列表/标题时退而取这些块——
   摘要粗糙可以接受，开头空着不行，**任何情况下都不能因此跳过整篇文章**。这条兜底路径才按字数截
   （它本身就是一段截取）。
-- **顺序**：摘要 → 开头模块（署名等）→ 标题 → 元信息 → 正文。摘要必须第一个，「动态-专栏」才会显示它。
+- **顺序**：摘要 → 开头模块（署名等）→ 标题 → 元信息 → 正文。摘要必须第一个，「动态-专栏」才会显示它，
+  MCBBS 版则排在「【本文Ai翻译及Ai排版借助了：…】」署名模块前面。
 - **渲染**：摘要按纯文本处理（`**摘要：**` + 内容直接交给 Markdown 渲染器），**不走模块那套
-  BBCode→Markdown 解析**，否则模型输出里的 `[url=…]`、`[b]` 会被当成排版指令。
+  BBCode→Markdown 解析**，否则模型输出里的 `[url=…]`、`[b]` 会被当成排版指令；MCBBS BBCode 版
+  额外把摘要里的 `[` / `]` 转成全角，避免被论坛解析成 BBCode。
 - **老产物**：已有的 JSON 没有 `translated_summary`，重跑转换照旧开头，不会报错也不会补造；
   想让旧稿也有摘要，得重跑一次翻译（或在 JSON 里手写该字段后重跑转换）。
 - 同一个字段也会作为 B站 草稿的 `summary`（`bilibili.summary_max_chars` 截断，B站 字段本身的长度限制），
@@ -1041,8 +1077,8 @@ git diff --cached --quiet || {
 - **专栏投放范围**：`bilibili.publish_types`（默认版本发布类）与 `bilibili.exclude_sources`
   （默认排除 `feedback`）在投稿前过滤，官方 API 的快讯、时评与论坛式更新日志不会进专栏。
   两项留空即不过滤，被跳过的文章会在日志里逐条说明原因
-- **专栏开头摘要**：译文最前面会有一行 `摘要：…`，由翻译完成后的一次 API 总结生成
-  （`summary` 段与 `prompts.summarize_system`，见[专栏开头摘要](#专栏开头摘要)）。
+- **开头摘要**：MCBBS 与 B站专栏正文最前面会有一行 `摘要：…`，由翻译完成后的一次 API 总结生成
+  （`summary` 段与 `prompts.summarize_system`，见[开头摘要](#开头摘要)）。
   关掉 `summary.enabled` 或 API 总结失败时退回正文前几段截取。
   已有的旧 JSON 没有 `translated_summary`，补摘要需要重跑翻译
 - **专栏超链接**：只保留项目署名 `github.com/jiubook/MCTTK`，其余外链降级为纯文本

@@ -653,6 +653,9 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
             save_posted(poster_state_file, posted)
             result["success"] += 1
             result["urls"].append(url)
+            _enqueue_mcbbs_notification(
+                config, stem, json_path, url, base_url=str(mcbbs_config.get("base_url") or ""),
+            )
             log_info("[发布] ✓ 发帖成功: %s（用时 %s）", url, elapsed_since(post_started))
             time.sleep(3)  # 发帖间隔，避免被封
         except Exception as e:
@@ -725,6 +728,9 @@ def run_post_only(config: dict, config_path: str | None = None) -> dict:
             save_posted(poster_state_file, posted)
             result["success"] += 1
             result["urls"].append(url)
+            _enqueue_mcbbs_notification(
+                config, stem, json_path, url, base_url=str(mcbbs_config.get("base_url") or ""),
+            )
             log_info("[发布] ✓ 发帖成功: %s（用时 %s）", url, elapsed_since(post_started))
             time.sleep(3)
         except Exception as e:
@@ -737,6 +743,15 @@ def run_post_only(config: dict, config_path: str | None = None) -> dict:
     for url in result["urls"]:
         log_info("[发布] 帖子地址: %s", url)
     return result
+
+
+def _enqueue_mcbbs_notification(config: dict, stem: str, json_path: str, url: str, *,
+                                base_url: str = "") -> None:
+    """MCBBS 发帖成功后登记推送；通知登记失败不影响已成功的发帖结果。"""
+    try:
+        notify.enqueue_mcbbs_notification(config, stem, json_path, url, base_url=base_url)
+    except Exception as e:  # noqa: BLE001 - 通知只是附加动作，不能把发帖记成失败
+        log_warning("[通知] 登记 MCBBS 推送失败（不影响发帖）: %s（%s）", stem, e)
 
 
 # ── B站专栏发布 ──────────────────────────────────────
@@ -1214,7 +1229,7 @@ def _should_run_notify_recheck(args) -> bool:
 
 
 def _run_notify_recheck(config: dict) -> None:
-    """回查上一轮待审核的 B站稿件；确认发布后写入 pushrelay 的 inbox。"""
+    """回查待审核的 MCBBS / B站文章；任一平台确认可见后写入 pushrelay 的 inbox。"""
     if not notify.is_enabled(config):
         return
     save_dir = config["output"]["save_dir"]
@@ -1392,7 +1407,7 @@ def main():
             log_error("[配置] 请先在 config.json 中配置 openai_compat 部分，至少需要 host / api_key / model")
             sys.exit(1)
 
-    # 通知回查放在本轮投稿之前：本轮新投稿只登记待审核，下一轮这里确认通过后才推送
+    # 通知回查放在本轮投稿之前：本轮新发布只登记待审核，下一轮这里确认任一平台可见后才推送
     if _should_run_notify_recheck(args):
         _run_notify_recheck(config)
 

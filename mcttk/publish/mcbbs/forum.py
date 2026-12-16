@@ -162,28 +162,60 @@ def _parse_my_threads(html: str) -> list[MyThread]:
     return threads
 
 
-def find_thread_tid_by_title(poster, title: str, *, pages: int = 2) -> int | None:
-    """从「我的帖子」里按精确标题找唯一 tid；找不到或有多个候选都返回 None。
+def find_thread_tids_by_title(poster, title: str, *, pages: int = 2) -> set[int] | None:
+    """从「我的帖子」里按精确标题收集候选 tid。
 
-    只接受标题完全一致且未被标删除线的帖子，拒绝「列表新增兜底」那种猜法：
-    猜错 tid 会把另一篇帖子的状态/链接当成这篇的。
+    读取失败返回 None，与「没有同标题帖子」（空集合）区分：前者不能据此认领任何 tid。
     """
     target = _normalize_title(title)
     if not target:
-        return None
+        return set()
     try:
         threads = poster.fetch_my_threads(pages=pages)
     except (requests.RequestException, RuntimeError) as exc:
         log_warning("[MCBBS] 读取「我的帖子」失败，无法按标题补帖子 ID: %s", exc)
         return None
-    tids = {
+    return {
         item.tid for item in threads
         if not item.recy and _normalize_title(item.title) == target
     }
+
+
+def find_thread_tid_by_title(poster, title: str, *, pages: int = 2) -> int | None:
+    """从「我的帖子」里按精确标题找唯一 tid；找不到、多个候选或读取失败都返回 None。
+
+    只接受标题完全一致且未被标删除线的帖子，拒绝「列表新增兜底」那种猜法：
+    猜错 tid 会把另一篇帖子的状态/链接当成这篇的。
+    """
+    tids = find_thread_tids_by_title(poster, title, pages=pages)
+    if not tids:
+        return None
     if len(tids) > 1:
         log_warning("[MCBBS] 「我的帖子」里同标题有 %d 个候选，不猜帖子 ID: %s", len(tids), title)
         return None
-    return next(iter(tids)) if tids else None
+    return next(iter(tids))
+
+
+def find_new_thread_tid_by_title(
+    poster, title: str, existing_tids: set[int] | None, *, pages: int = 2,
+) -> int | None:
+    """只认提交前快照之外、精确同标题的唯一新帖。
+
+    提交前已有的同名帖（哪怕只有一个）不能当成这次请求的结果；快照缺失（读取失败/
+    旧版记录）时宁可保持 unknown，也不猜。
+    """
+    if existing_tids is None:
+        log_warning("[MCBBS] 缺少提交前的同标题帖子快照，不认领发帖结果: %s", title)
+        return None
+    current = find_thread_tids_by_title(poster, title, pages=pages)
+    if current is None:
+        return None
+    candidates = current - set(existing_tids)
+    if len(candidates) > 1:
+        log_warning("[MCBBS] 「我的帖子」里出现 %d 个新的同标题候选，不猜帖子 ID: %s",
+                    len(candidates), title)
+        return None
+    return next(iter(candidates)) if candidates else None
 
 
 def _forum_excluded(forum_name: str, forum_fid: int | None, exclude) -> str:

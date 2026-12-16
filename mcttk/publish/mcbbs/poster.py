@@ -10,7 +10,7 @@ import requests
 from mcttk.core.log_setup import log_info, log_warning
 from mcttk.core.utils import find_image
 from mcttk.publish.mcbbs.config import LOGIN_TIMEOUT, _merge_highlight, load_poster_config
-from mcttk.publish.mcbbs.forum import find_thread_tid_by_title
+from mcttk.publish.mcbbs.forum import find_new_thread_tid_by_title, find_thread_tids_by_title
 from mcttk.publish.mcbbs.highlight import HighlightMixin
 from mcttk.publish.mcbbs.identity import (
     TID_SOURCE_LOOKUP,
@@ -183,6 +183,10 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
             for aid in attachment_ids:
                 data[f"attachnew[{aid}][description]"] = ""
 
+        # 提交前先记下同标题旧帖：结果不明时只能认快照之外的新帖，不能把旧帖当成本次结果
+        existing_tids = find_thread_tids_by_title(self, title)
+        if existing_tids is None:
+            log_warning("    ⚠ 无法读取「我的帖子」快照，发帖结果不明时不会自动认领")
         self.session.headers.update({"Referer": newthread_url})
         try:
             r = self.session.post(
@@ -190,31 +194,37 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
             )
         except requests.RequestException as e:
             # 读超时/连接重置时帖子可能已经创建，先按标题回查，查不到也不能自动重发。
-            resolved = self._lookup_post_after_unknown(title)
+            resolved = self._lookup_post_after_unknown(title, existing_tids)
             if resolved:
                 return resolved
-            raise PostResultUnknown(f"发帖结果不明: {e}") from e
+            raise PostResultUnknown(f"发帖结果不明: {e}", existing_tids=existing_tids) from e
         finally:
             self.session.headers.pop("Referer", None)
         if r.status_code >= 500 or r.status_code == 408:
             # 服务端可能已插入帖子后才返回异常；与传输异常一样按结果不明处理。
-            resolved = self._lookup_post_after_unknown(title)
+            resolved = self._lookup_post_after_unknown(title, existing_tids)
             if resolved:
                 return resolved
-            raise PostResultUnknown(f"发帖结果不明: HTTP {r.status_code}")
+            raise PostResultUnknown(
+                f"发帖结果不明: HTTP {r.status_code}", existing_tids=existing_tids,
+            )
         r.raise_for_status()
 
         try:
             return self._parse_post_response(r)
         except PostResultUnknown as e:
-            resolved = self._lookup_post_after_unknown(title)
+            resolved = self._lookup_post_after_unknown(title, existing_tids)
             if resolved:
                 return resolved
-            raise PostResultUnknown(f"发帖结果不明: {getattr(r, 'url', '')}") from e
+            raise PostResultUnknown(
+                f"发帖结果不明: {getattr(r, 'url', '')}", existing_tids=existing_tids,
+            ) from e
 
-    def _lookup_post_after_unknown(self, title: str) -> PostResult | None:
-        """结果不明时用「我的帖子」精确标题找唯一帖子，拒绝列表兜底猜测。"""
-        tid = find_thread_tid_by_title(self, title)
+    def _lookup_post_after_unknown(
+        self, title: str, existing_tids: set[int] | None,
+    ) -> PostResult | None:
+        """结果不明时只认提交前快照之外、精确同标题的唯一新帖，拒绝列表兜底猜测。"""
+        tid = find_new_thread_tid_by_title(self, title, existing_tids)
         if not tid:
             return None
         url = f"{self.base_url}/thread-{tid}-1-1.html"
@@ -317,6 +327,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
             # 必须先把「可能已发出」落盘，下一轮才会先回查而不是直接重发。
             record_unknown_post_identity(
                 news_dir, stem, title=title, base_url=self.base_url, error=str(e),
+                existing_tids=getattr(e, "existing_tids", None),
             )
             raise
         # 通知所需的帖子身份与高亮开关无关，必须在补高亮登记之前独立落盘

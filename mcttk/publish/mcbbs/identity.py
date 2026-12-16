@@ -72,7 +72,8 @@ def record_post_identity(save_dir: str, stem: str, *, title: str, base_url: str,
 
 
 def record_unknown_post_identity(save_dir: str, stem: str, *, title: str, base_url: str,
-                                 error: str, now: float | None = None) -> bool:
+                                 error: str, now: float | None = None,
+                                 existing_tids: set[int] | None = None) -> bool:
     """记录一次「发帖请求可能已成功但结果不明」。
 
     这不是失败记录，而是阻止下一轮自动重发的待核对记录；后续按「我的帖子」
@@ -89,6 +90,8 @@ def record_unknown_post_identity(save_dir: str, stem: str, *, title: str, base_u
         "posted_at": int(time.time() if now is None else now),
         "state": POST_STATE_UNKNOWN,
         "last_error": str(error or "")[:500],
+        # 提交前已有的同标题 tid 快照；下一轮只认快照之外的新帖，缺失（旧记录）就不认领
+        "existing_tids": sorted(existing_tids) if existing_tids is not None else None,
     }
     path = post_identity_path(save_dir)
     records = load_post_identities(path)

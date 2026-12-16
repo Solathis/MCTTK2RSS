@@ -12,10 +12,12 @@ from mcttk.publish.mcbbs.identity import (
     post_identity_path,
     record_unknown_post_identity,
 )
+from mcttk.publish.mcbbs.models import MyThread
 
 
 class FakePoster:
     instances = []
+    threads = []
 
     def __init__(self, config):
         self.config = config
@@ -33,6 +35,9 @@ class FakePoster:
         self.records.append((stem, txt_path, json_path))
         self.options.append({"no_image": no_image, "attach_json": attach_json})
         return f"https://example.invalid/{stem}"
+
+    def fetch_my_threads(self, pages=2):
+        return list(FakePoster.threads)
 
 
 class FailingLoginPoster(FakePoster):
@@ -72,6 +77,7 @@ def env(monkeypatch, tmp_path):
     })
     monkeypatch.setattr(main.time, "sleep", lambda *_: None)
     FakePoster.instances.clear()
+    FakePoster.threads = []
     config = {
         "mcbbs": {"enabled": True},
         "retry": {"backfill_unposted": True},
@@ -132,15 +138,17 @@ class TestBackfillQueue:
 
 
 class TestUnknownPostRecovery:
-    def test_unknown_post_is_not_republished_and_resolves_by_title(self, env, monkeypatch):
+    def test_unknown_post_is_not_republished_and_resolves_to_a_new_thread(self, env, monkeypatch):
         tmp_path, config = env
         _seed(tmp_path, "news_u")
+        title = "Minecraft 26.4 快照 9"
         record_unknown_post_identity(
-            str(tmp_path), "news_u", title="Minecraft 26.4 快照 9",
+            str(tmp_path), "news_u", title=title,
             base_url="https://www.mcbbs.co", error="发帖结果不明",
+            existing_tids={100},
         )
+        FakePoster.threads = [MyThread(100, title), MyThread(1234, title)]
         _write_posted(tmp_path)
-        monkeypatch.setattr(main, "find_thread_tid_by_title", lambda *a, **k: 1234)
         enqueued = []
         monkeypatch.setattr(main, "_enqueue_mcbbs_notification",
                             lambda *a, **k: enqueued.append((a, k)))
@@ -159,12 +167,37 @@ class TestUnknownPostRecovery:
     def test_unresolved_unknown_stays_blocked(self, env, monkeypatch):
         tmp_path, config = env
         _seed(tmp_path, "news_u")
+        title = "Minecraft 26.4 快照 9"
         record_unknown_post_identity(
-            str(tmp_path), "news_u", title="Minecraft 26.4 快照 9",
+            str(tmp_path), "news_u", title=title,
+            base_url="https://www.mcbbs.co", error="发帖结果不明",
+            existing_tids={100},
+        )
+        FakePoster.threads = [MyThread(100, title)]
+        _write_posted(tmp_path)
+        enqueued = []
+        monkeypatch.setattr(main, "_enqueue_mcbbs_notification",
+                            lambda *a, **k: enqueued.append((a, k)))
+
+        main.run_post([], config)
+
+        assert FakePoster.instances[-1].posted == []
+        assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == []
+        record = load_post_identities(post_identity_path(str(tmp_path)))["news_u"]
+        assert record["state"] == "unknown"
+        assert not enqueued
+
+    def test_legacy_unknown_without_snapshot_is_not_claimed(self, env, monkeypatch):
+        """旧记录没有提交前快照：即使列表里只有一个同名 tid，也不能直接认领。"""
+        tmp_path, config = env
+        _seed(tmp_path, "news_u")
+        title = "Minecraft 26.4 快照 9"
+        record_unknown_post_identity(
+            str(tmp_path), "news_u", title=title,
             base_url="https://www.mcbbs.co", error="发帖结果不明",
         )
+        FakePoster.threads = [MyThread(1234, title)]
         _write_posted(tmp_path)
-        monkeypatch.setattr(main, "find_thread_tid_by_title", lambda *a, **k: None)
         enqueued = []
         monkeypatch.setattr(main, "_enqueue_mcbbs_notification",
                             lambda *a, **k: enqueued.append((a, k)))

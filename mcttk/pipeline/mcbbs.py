@@ -7,7 +7,7 @@ import time
 import mcttk.notify as notify
 from mcttk.core.log_setup import elapsed_since, log_error, log_info, log_warning
 from mcttk.core.utils import load_posted, load_thread_records, save_posted, thread_records_path
-from mcttk.publish.mcbbs.forum import find_thread_tid_by_title
+from mcttk.publish.mcbbs.forum import find_new_thread_tid_by_title
 from mcttk.publish.mcbbs.identity import (
     TID_SOURCE_LOOKUP,
     load_post_identities,
@@ -70,7 +70,12 @@ def _resolve_mcbbs_unknowns(poster, save_dir: str, config: dict, posted: set,
         base_url = str(
             record.get("base_url") or getattr(poster, "base_url", "") or ""
         ).strip().rstrip("/")
-        tid = find_thread_tid_by_title(poster, title)
+        snapshot = record.get("existing_tids")
+        existing_tids = (
+            {tid for tid in snapshot if isinstance(tid, int) and not isinstance(tid, bool)}
+            if isinstance(snapshot, list) else None
+        )
+        tid = find_new_thread_tid_by_title(poster, title, existing_tids)
         if not tid:
             log_warning("[发布] 发帖结果仍未确认，保留待核对（不自动重发）: %s | %s", stem, title)
             continue

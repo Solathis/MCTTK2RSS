@@ -4,9 +4,8 @@ import json
 import pytest
 import requests
 
-import mcttk.publish.mcbbs.poster as poster_module
 from mcttk.publish.mcbbs.config import LOGIN_TIMEOUT
-from mcttk.publish.mcbbs.models import PostResult, PostResultUnknown
+from mcttk.publish.mcbbs.models import MyThread, PostResult, PostResultUnknown
 from mcttk.publish.mcbbs.poster import MCBBSPoster
 from mcttk.publish.mcbbs.posting import build_thread_title
 
@@ -66,7 +65,20 @@ def _make_poster(response) -> MCBBSPoster:
     })
     poster_obj.session = session
     poster_obj.formhash = FORMHASH
+    poster_obj.fetch_my_threads = lambda pages=2: []
     return poster_obj
+
+
+def _my_threads(*responses):
+    """按调用顺序返回「我的帖子」列表；最后一次结果重复用于后续回查。"""
+    answers = list(responses)
+
+    def fetch(pages=2):
+        if len(answers) > 1:
+            return answers.pop(0)
+        return answers[0]
+
+    return fetch
 
 
 def _post(response):
@@ -104,25 +116,50 @@ class TestTidExtraction:
         response = FakeResponse("", headers={"Location": "forum.php?mod=viewthread&tid=7200"})
         assert _post(response).tid == 7200
 
-    def test_post_url_alone_is_not_mistaken_for_tid(self, monkeypatch):
+    def test_post_url_alone_is_not_mistaken_for_tid(self):
         """响应里没有任何跳转时不能把发帖地址里的参数当成帖子 ID。"""
         html = "<html><body>发帖成功</body></html>"
-        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: None)
         with pytest.raises(PostResultUnknown, match="发帖结果不明"):
             _post(FakeResponse(html, url=f"{BASE}/forum.php?mod=post&action=newthread&fid=45"))
 
 
 class TestUnknownResultLookup:
-    def test_unknown_response_resolves_by_exact_title(self, monkeypatch):
-        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: 9000)
+    def test_unknown_response_resolves_only_a_new_thread(self):
+        poster_obj = _make_poster(FakeResponse("<html><body>发帖成功</body></html>"))
+        poster_obj.fetch_my_threads = _my_threads(
+            [],
+            [MyThread(9000, "标题")],
+        )
 
-        result = _post(FakeResponse("<html><body>发帖成功</body></html>"))
+        result = poster_obj.post_thread("标题", "正文")
 
         assert result.tid == 9000
         assert result.url == f"{BASE}/thread-9000-1-1.html"
         assert result.tid_source == "我的帖子回查"
 
-    def test_timeout_resolves_by_exact_title(self, monkeypatch):
+    def test_existing_same_title_thread_is_not_claimed(self):
+        """提交前就存在的唯一同标题旧帖，不能当成这次发帖的结果。"""
+        poster_obj = _make_poster(FakeResponse("<html><body>发帖成功</body></html>"))
+        poster_obj.fetch_my_threads = _my_threads(
+            [MyThread(100, "标题")],
+            [MyThread(100, "标题")],
+        )
+
+        with pytest.raises(PostResultUnknown):
+            poster_obj.post_thread("标题", "正文")
+
+    def test_existing_thread_does_not_hide_a_genuinely_new_one(self):
+        poster_obj = _make_poster(FakeResponse("<html><body>发帖成功</body></html>"))
+        poster_obj.fetch_my_threads = _my_threads(
+            [MyThread(100, "标题")],
+            [MyThread(100, "标题"), MyThread(9000, "标题")],
+        )
+
+        result = poster_obj.post_thread("标题", "正文")
+
+        assert result.tid == 9000
+
+    def test_timeout_resolves_only_a_new_thread(self):
         class TimeoutSession(ScriptedSession):
             def post(self, url, **kwargs):
                 self.calls.append(("POST", url, kwargs))
@@ -134,14 +171,16 @@ class TestUnknownResultLookup:
         })
         poster_obj.session = session
         poster_obj.formhash = FORMHASH
-        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: 9001)
+        poster_obj.fetch_my_threads = _my_threads(
+            [],
+            [MyThread(9001, "标题")],
+        )
 
         result = poster_obj.post_thread("标题", "正文")
 
         assert result.tid == 9001
 
-    def test_unknown_result_is_persisted_before_reraising(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: None)
+    def test_unknown_result_is_persisted_before_reraising(self, tmp_path):
         txt_path = tmp_path / "news_x.txt"
         txt_path.write_text("正文", encoding="utf-8")
         json_path = tmp_path / "news_x.json"
@@ -158,6 +197,30 @@ class TestUnknownResultLookup:
         assert record["state"] == "unknown"
         assert record["tid"] is None
         assert "发帖结果不明" in record["last_error"]
+        assert record["existing_tids"] == []
+
+    def test_old_thread_stays_unknown_and_snapshot_is_kept(self, tmp_path):
+        """只有提交前就有的同标题旧帖时，本轮不能认领，快照要落盘供下一轮比对。"""
+        txt_path = tmp_path / "news_x.txt"
+        txt_path.write_text("正文", encoding="utf-8")
+        json_path = tmp_path / "news_x.json"
+        json_path.write_text(json.dumps({"title": "Minecraft 26.4 快照 9"}), encoding="utf-8")
+        title = build_thread_title(json.loads(json_path.read_text(encoding="utf-8")))
+        poster_obj = _make_poster(FakeResponse("<html><body>发帖成功</body></html>"))
+        poster_obj.fetch_my_threads = _my_threads(
+            [MyThread(100, title)],
+            [MyThread(100, title)],
+        )
+
+        with pytest.raises(PostResultUnknown):
+            poster_obj.post_news_file(
+                "news_x", str(txt_path), str(json_path), str(tmp_path),
+                no_image=True, attach_json=False,
+            )
+
+        record = json.loads((tmp_path / ".mcbbs_posts.json").read_text(encoding="utf-8"))["news_x"]
+        assert record["state"] == "unknown"
+        assert record["existing_tids"] == [100]
 
 
 class TestPostRequestTimeouts:
@@ -263,9 +326,8 @@ class TestPostNewsFile:
 
         assert calls == []
 
-    def test_http_500_after_submit_is_persisted_as_unknown(self, tmp_path, monkeypatch):
+    def test_http_500_after_submit_is_persisted_as_unknown(self, tmp_path):
         """服务器可能已建帖后才返回 5xx：按结果不明记账，不能让下一轮直接重发。"""
-        monkeypatch.setattr(poster_module, "find_thread_tid_by_title", lambda *a, **k: None)
         txt_path = tmp_path / "news_x.txt"
         txt_path.write_text("正文", encoding="utf-8")
         json_path = tmp_path / "news_x.json"

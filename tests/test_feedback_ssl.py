@@ -8,7 +8,7 @@
 
 import pytest
 
-import mcttk.news.scraper as scraper
+import mcttk.news.feedback as feedback
 
 
 def _cfg(**http_overrides):
@@ -74,14 +74,14 @@ def logs(monkeypatch):
         return _log
 
     for name in ("log_error", "log_warning", "log_info", "log_debug"):
-        monkeypatch.setattr(scraper, name, record(name))
-    monkeypatch.setattr(scraper.time, "sleep", lambda *_: None)
-    monkeypatch.setattr(scraper, "CURL_CFFI_AVAILABLE", True)
+        monkeypatch.setattr(feedback, name, record(name))
+    monkeypatch.setattr(feedback.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(feedback, "CURL_CFFI_AVAILABLE", True)
     return messages
 
 
 def _install(monkeypatch, session):
-    monkeypatch.setattr(scraper, "cffi_requests", FakeCurlCffi(session))
+    monkeypatch.setattr(feedback, "cffi_requests", FakeCurlCffi(session))
     return session
 
 
@@ -95,7 +95,7 @@ class TestVerifySetting:
     def test_verify_ssl_false_disables_verification(self, monkeypatch, logs):
         session = _install(monkeypatch, FakeSession())
 
-        soup = scraper.FeedbackScraper(_cfg(verify_ssl=False)).fetch_page("/kb")
+        soup = feedback.FeedbackScraper(_cfg(verify_ssl=False)).fetch_page("/kb")
 
         assert soup is not None
         assert session.calls[0]["verify"] is False
@@ -103,14 +103,14 @@ class TestVerifySetting:
     def test_verify_ssl_true_keeps_verification(self, monkeypatch, logs):
         session = _install(monkeypatch, FakeSession())
 
-        scraper.FeedbackScraper(_cfg(verify_ssl=True)).fetch_page("/kb")
+        feedback.FeedbackScraper(_cfg(verify_ssl=True)).fetch_page("/kb")
 
         assert session.calls[0]["verify"] is True
 
     def test_ca_bundle_takes_precedence(self, monkeypatch, logs):
         session = _install(monkeypatch, FakeSession())
 
-        scraper.FeedbackScraper(
+        feedback.FeedbackScraper(
             _cfg(verify_ssl=True, ca_bundle="C:/certs/corp-ca.pem")
         ).fetch_page("/kb")
 
@@ -121,7 +121,7 @@ class TestCertErrorHints:
     def test_cert_error_mentions_verify_ssl_and_ca_bundle(self, monkeypatch, logs):
         _install(monkeypatch, FakeSession(lambda n: CERT_ERROR))
 
-        result = scraper.FeedbackScraper(_cfg(verify_ssl=True)).fetch_page("/kb")
+        result = feedback.FeedbackScraper(_cfg(verify_ssl=True)).fetch_page("/kb")
 
         assert result is None
         errors = " ".join(msg for name, msg in logs if name == "log_error")
@@ -134,7 +134,7 @@ class TestCertErrorHints:
     def test_cert_error_when_already_unverified_hints_network(self, monkeypatch, logs):
         _install(monkeypatch, FakeSession(lambda n: CERT_ERROR))
 
-        scraper.FeedbackScraper(_cfg(verify_ssl=False)).fetch_page("/kb")
+        feedback.FeedbackScraper(_cfg(verify_ssl=False)).fetch_page("/kb")
 
         errors = " ".join(msg for name, msg in logs if name == "log_error")
         assert "已跳过证书校验" in errors
@@ -145,7 +145,7 @@ class TestCertErrorHints:
     def test_plain_network_error_has_no_tls_hint(self, monkeypatch, logs):
         _install(monkeypatch, FakeSession(lambda n: RuntimeError("Failed to perform, curl: (7) Couldn't connect")))
 
-        scraper.FeedbackScraper(_cfg(verify_ssl=True)).fetch_page("/kb")
+        feedback.FeedbackScraper(_cfg(verify_ssl=True)).fetch_page("/kb")
 
         errors = " ".join(msg for name, msg in logs if name == "log_error")
         assert "获取页面失败" in errors
@@ -154,7 +154,7 @@ class TestCertErrorHints:
     def test_retries_then_gives_up(self, monkeypatch, logs):
         session = _install(monkeypatch, FakeSession(lambda n: CERT_ERROR))
 
-        result = scraper.FeedbackScraper(_cfg(verify_ssl=True)).fetch_page("/kb", max_retries=3)
+        result = feedback.FeedbackScraper(_cfg(verify_ssl=True)).fetch_page("/kb", max_retries=3)
 
         assert result is None
         assert len(session.calls) == 3
@@ -163,7 +163,7 @@ class TestCertErrorHints:
         # 关掉校验后同一个请求能成功，模拟用户改 config 之后的正常路径
         session = _install(monkeypatch, FakeSession(lambda n: FakeResponse()))
 
-        soup = scraper.FeedbackScraper(_cfg(verify_ssl=False)).fetch_page("/kb")
+        soup = feedback.FeedbackScraper(_cfg(verify_ssl=False)).fetch_page("/kb")
 
         assert soup is not None
         assert session.calls[0]["verify"] is False

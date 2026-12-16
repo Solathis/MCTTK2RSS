@@ -70,10 +70,16 @@ MCTTK/
 │   ├── scheduler.py           # 定时调度器（默认每小时运行一次）
 │   ├── notify.py              # pushrelay 通知：队列、账本与回查
 │   ├── core/
+│   │   ├── config.py           # DEFAULT_CONFIG、深度合并、配置加载与懒加载
+│   │   ├── glossary.py         # 词表加载、术语匹配、注入提示与译名校验
+│   │   ├── http.py             # 请求头/代理构造与 TLS 警告处理
 │   │   ├── log_setup.py       # 日志配置（按天分文件、stdout 落盘、保留天数）
 │   │   └── utils.py           # 路径常量、原子写与公共工具
 │   ├── news/
-│   │   ├── scraper.py         # 爬取与翻译（含 Feedback 爬虫）
+│   │   ├── scraper.py         # 官方 API、版本清单与文章页面解析
+│   │   ├── feedback.py        # Feedback 站点抓取与文章处理
+│   │   ├── parser.py          # HTML 到结构化内容块
+│   │   ├── translator.py      # AI 翻译、批量重试与文章摘要
 │   │   └── converter.py       # JSON → BBCode/Markdown/专栏产物
 │   ├── publish/
 │   │   ├── mcbbs/             # MCBBS 发帖包：config/login/forum/highlight/identity/poster/cli
@@ -195,11 +201,11 @@ MCTTK/
 
 ### 配置
 
-- 优先级：`mcttk.news.scraper.DEFAULT_CONFIG` → `config/config.json`（`_deep_merge` 覆盖）→ 环境变量
+- 优先级：`mcttk.core.config.DEFAULT_CONFIG` → `config/config.json`（`_deep_merge` 覆盖）→ 环境变量
   → CLI 参数。
 - **禁止在模块顶层求值 `load_config()` / `load_glossary()`**（import 就联网/读盘，测试无法
   注入）。用懒加载，需要注入的公开函数保留 `config=None` / `glossary=None` 参数。
-- 新增或修改配置项必须同时改齐**五处**：`config/config.sample.json`、`mcttk.news.scraper.DEFAULT_CONFIG`、
+- 新增或修改配置项必须同时改齐**五处**：`config/config.sample.json`、`mcttk.core.config.DEFAULT_CONFIG`、
   `docs/USAGE.md` 的配置章节、`tests/test_config_json.py` 的结构断言，以及本机的
   `config/config.json`（补键但保留本地值）。
 - `config/config.json`、`.env` 永不入库；`.env.sample` 只放变量名和说明。`.gitignore` 只挡
@@ -280,12 +286,17 @@ MCTTK/
 - `get_java_news_from_manifest()` — 从 Mojang Piston 版本清单补齐 Java 版本日志候选
 - `classify_news_type(title)` — 根据标题判断新闻类型
 - `parse_article_page(url)` — 解析文章页面，提取结构化内容块
+- `process_article(news_item)` — 完整处理单篇官方 API 文章
+- `save_article_json(data, save_dir)` — 安全保存 JSON（自动处理文件名冲突）
+
+### mcttk/news/translator.py / parser.py / feedback.py
+
 - `translate_text(text, response_schema=...)` — 调用 AI API 翻译单段文本（支持词汇表与结构化输出）
 - `translate_blocks(blocks)` — 批量翻译内容块（支持并发，兼容多种返回格式）
-- `process_article(news_item)` — 完整处理单篇官方 API 文章
+- `summarize_translated(blocks)` — 把整篇译文压成摘要
+- `extract_blocks_in_order(container, blocks)` — 把 HTML 容器解析为结构化内容块
 - `FeedbackScraper` — Feedback 网站爬虫类（使用 curl_cffi 绕过 Cloudflare）
 - `process_feedback_news(news_item, config)` — 完整处理单篇 Feedback 文章
-- `save_article_json(data, save_dir)` — 安全保存 JSON（自动处理文件名冲突）
 
 ### mcttk/news/converter.py
 

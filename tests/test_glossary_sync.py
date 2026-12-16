@@ -8,8 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import mcttk.news.scraper as scraper
-from mcttk.news.scraper import (
+import mcttk.news.translator as translator
+from mcttk.core.glossary import (
     _build_term_index,
     _merge_glossaries,
     _read_glossary_file,
@@ -18,8 +18,8 @@ from mcttk.news.scraper import (
     find_relevant_terms,
     load_glossary,
     select_relevant_terms,
-    translate_blocks,
 )
+from mcttk.news.translator import translate_blocks
 from mcttk.tools.sync_glossary import (
     build_auto,
     is_term_like,
@@ -480,7 +480,7 @@ class TestTranslateBlocksWiring:
                 ensure_ascii=False,
             )
 
-        monkeypatch.setattr(scraper, "translate_text", fake_translate)
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
         blocks = [
             {"id": f"b{i + 1:04d}", "type": "p", "source_text": t} for i, t in enumerate(texts)
         ]

@@ -37,6 +37,8 @@ import time
 from collections import Counter
 
 import mcttk.notify as notify
+from mcttk.core.config import load_config
+from mcttk.core.glossary import load_glossary
 from mcttk.core.log_setup import (
     current_log_path,
     elapsed_since,
@@ -61,16 +63,13 @@ from mcttk.core.utils import (
     thread_records_path,
 )
 from mcttk.news.converter import convert_bili_html_file, convert_bili_opus_file, convert_json_file
+from mcttk.news.feedback import FeedbackScraper, process_feedback_news
 from mcttk.news.scraper import (
-    FeedbackScraper,
     classify_news_type,
     download_header_image,
     get_java_news_from_manifest,
     get_latest_news_list,
-    load_config,
-    load_glossary,
     process_article,
-    process_feedback_news,
     save_article_json,
 )
 from mcttk.publish.bili import MAX_BODY_CHARS
@@ -1402,11 +1401,7 @@ def main():
     log_info("程序启动（模式: %s）", mode)
 
     # 加载配置
-    if args.config:
-        from mcttk.news.scraper import load_config
-        config = load_config(args.config)
-    else:
-        config = load_main_config()
+    config = load_config(args.config) if args.config else load_main_config()
 
     save_dir = config["output"]["save_dir"]
     state_file = os.path.join(save_dir, ".state.json")

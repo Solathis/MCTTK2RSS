@@ -15,8 +15,8 @@ import copy
 import requests
 
 import mcttk.news.scraper as scraper
+from mcttk.core.config import DEFAULT_CONFIG
 from mcttk.news.scraper import (
-    DEFAULT_CONFIG,
     _classify_version_type,
     _version_id_to_url,
     get_java_news_from_manifest,

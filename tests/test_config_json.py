@@ -224,7 +224,7 @@ class TestConfigStructure:
         三处各写一遍不可避免（模块间不能反向 import），所以用测试钉住；
         否则新增一个配置项只改一处，另一个入口就会静默用错默认值。
         """
-        from mcttk.news.scraper import DEFAULT_CONFIG
+        from mcttk.core.config import DEFAULT_CONFIG
         from mcttk.publish.bili.poster import DEFAULT_BILI_CONFIG
 
         expected = set(DEFAULT_BILI_CONFIG)
@@ -234,7 +234,7 @@ class TestConfigStructure:
 
     def test_bilibili_default_values_are_shared(self):
         """默认值也必须一致：只对键名做断言时，某一处写错值不会被发现。"""
-        from mcttk.news.scraper import DEFAULT_CONFIG
+        from mcttk.core.config import DEFAULT_CONFIG
         from mcttk.publish.bili import KEEP_BILINGUAL_HEADINGS, MAX_BODY_CHARS
         from mcttk.publish.bili.poster import DEFAULT_BILI_CONFIG
 
@@ -286,7 +286,7 @@ class TestSampleConfig:
 
         只靠默认值兜底的话，拉新版本的部署永远在用默认值，模板与代码悄悄分叉。
         """
-        from mcttk.news.scraper import DEFAULT_CONFIG
+        from mcttk.core.config import DEFAULT_CONFIG
 
         data = json.loads(SAMPLE_PATH.read_text(encoding="utf-8"))
         assert "summary" in data, "config.sample.json 必须包含 summary 段"
@@ -301,13 +301,13 @@ class TestSampleConfig:
 
     def test_config_with_bom_still_loads(self, tmp_path):
         """Windows 编辑器另存的 UTF-8 会带 BOM，不能让整份配置回落默认值。"""
-        import mcttk.news.scraper as scraper
+        import mcttk.core.config as config_module
 
         path = tmp_path / "config.json"
         path.write_text('{"openai_compat": {"host": "api.mojang.com", "api_key": "k"}}',
                         encoding="utf-8-sig")
 
-        config = scraper.load_config(str(path))
+        config = config_module.load_config(str(path))
 
         assert config["openai_compat"]["host"] == "api.mojang.com"
         assert config["openai_compat"]["api_key"] == "k"

@@ -2,8 +2,8 @@
 
 import json
 
-import mcttk.news.scraper as scraper
-from mcttk.news.scraper import (
+import mcttk.news.translator as translator
+from mcttk.news.translator import (
     _parse_batch_translation,
     _salvage_translation_items,
     translate_blocks,
@@ -74,7 +74,7 @@ class TestSplitRetry:
             calls.append([item["id"] for item in batch])
             return TRUNCATED if len(batch) > 2 else _complete(batch)
 
-        monkeypatch.setattr(scraper, "translate_text", fake_translate)
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
         blocks = translate_blocks(_blocks(["a", "b", "c"]), config=_cfg())
         # 首轮抢救出 2 条，只剩 1 条重试
         assert [b["translated_text"] for b in blocks] == ["译一", "译二", "译t0002"]
@@ -90,7 +90,7 @@ class TestSplitRetry:
             # 只有首轮（10 条）会被截断；拆分后的子批次正常返回
             return TRUNCATED if len(batch) >= 10 else _complete(batch)
 
-        monkeypatch.setattr(scraper, "translate_text", fake_translate)
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
         blocks = translate_blocks(_blocks([f"t{i}" for i in range(10)]), config=_cfg())
         assert all(b.get("translated_text") for b in blocks), "拆分重试后必须全部拿到译文"
         assert calls[0] == 10
@@ -104,7 +104,7 @@ class TestSplitRetry:
             calls.append(1)
             return TRUNCATED
 
-        monkeypatch.setattr(scraper, "translate_text", fake_translate)
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
         blocks = translate_blocks(_blocks(["a", "b", "c"]), config=_cfg(parse_retries=0))
         assert [b.get("translated_text") for b in blocks] == ["译一", "译二", None]
         assert len(calls) == 1, "parse_retries=0 时不该重试"
@@ -120,7 +120,7 @@ class TestRetryIsBounded:
             calls.append(1)
             return TRUNCATED
 
-        monkeypatch.setattr(scraper, "translate_text", fake_translate)
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
         blocks = translate_blocks(_blocks([f"t{i}" for i in range(10)]), config=_cfg(parse_retries=1))
         # 抢救出的 2 条仍保留，其余放弃；1 次首轮 + 2 次拆分
         assert [b.get("translated_text") for b in blocks][:2] == ["译一", "译二"]
@@ -128,7 +128,7 @@ class TestRetryIsBounded:
         assert all("unused" not in str(b) for b in blocks)
 
     def test_no_exception_when_everything_fails(self, monkeypatch):
-        monkeypatch.setattr(scraper, "translate_text", lambda *a, **k: "")
+        monkeypatch.setattr(translator, "translate_text", lambda *a, **k: "")
         blocks = translate_blocks(_blocks(["a", "b"]), config=_cfg())
         assert [b.get("translated_text") for b in blocks] == [None, None]
 
@@ -142,12 +142,12 @@ class TestLineFallbackGate:
         def fake_translate(text, **kwargs):
             return "这是一段解释性文字，不是译文 JSON"
 
-        monkeypatch.setattr(scraper, "translate_text", fake_translate)
+        monkeypatch.setattr(translator, "translate_text", fake_translate)
         blocks = translate_blocks(_blocks(["a", "b"]), config=_cfg(parse_retries=1))
         assert [b.get("translated_text") for b in blocks] == [None, None]
 
     def test_single_item_batch_still_allows_plain_lines(self, monkeypatch):
         # 原批次就只有 1 条时的兼容行为：一行纯文本仍视为译文
-        monkeypatch.setattr(scraper, "translate_text", lambda *a, **k: "只有一行译文")
+        monkeypatch.setattr(translator, "translate_text", lambda *a, **k: "只有一行译文")
         blocks = translate_blocks(_blocks(["a"]), config=_cfg())
         assert blocks[0]["translated_text"] == "只有一行译文"

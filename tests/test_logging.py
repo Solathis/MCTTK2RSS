@@ -15,7 +15,7 @@ import pytest
 
 import log_setup
 import main
-import poster
+import mcbbs
 
 
 @pytest.fixture
@@ -186,13 +186,13 @@ class TestRunSummary:
             def post_news_file(self, stem, txt_path, json_path, news_dir, no_image=False, attach_json=True):
                 return "https://www.mcbbs.co/thread-777-1-1.html"
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
+        monkeypatch.setattr(mcbbs, "MCBBSPoster", FakePoster)
         monkeypatch.setattr(
-            poster, "load_poster_config",
+            mcbbs, "load_poster_config",
             lambda path=None: {"base_url": "https://www.mcbbs.co", "forum_fid": 45},
         )
-        monkeypatch.setattr(poster, "load_posted", lambda path: set())
-        monkeypatch.setattr(poster, "save_posted", lambda path, posted: None)
+        monkeypatch.setattr(main, "load_posted", lambda path: set())
+        monkeypatch.setattr(main, "save_posted", lambda path, posted: None)
         monkeypatch.setattr(main.time, "sleep", lambda *_: None)
 
         config = {

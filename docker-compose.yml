@@ -19,6 +19,7 @@ services:
       - ./scraper.py:/app/scraper.py
       - ./converter.py:/app/converter.py
       - ./poster.py:/app/poster.py
+      - ./mcbbs:/app/mcbbs
       - ./utils.py:/app/utils.py
       - ./scheduler.py:/app/scheduler.py
       - ./notify.py:/app/notify.py

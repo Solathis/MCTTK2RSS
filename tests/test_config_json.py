@@ -183,7 +183,7 @@ class TestConfigStructure:
         这一段的默认值写在 poster 里（main 侧不读 mcbbs 段），模板少一个键，
         新用户就会静默用上模块默认值，看不出差异。
         """
-        from poster import DEFAULT_HIGHLIGHT
+        from mcbbs.config import DEFAULT_HIGHLIGHT
 
         sample = json.loads(SAMPLE_PATH.read_text(encoding="utf-8"))
         highlight = sample["mcbbs"]["highlight"]

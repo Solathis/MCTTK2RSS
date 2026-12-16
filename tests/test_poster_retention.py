@@ -3,9 +3,14 @@ import json
 import time
 
 import pytest
+import requests
 
-import poster
-from poster import MCBBSPoster
+import mcbbs.config as mcbbs_config
+import mcbbs.highlight as mcbbs_highlight
+import mcbbs.login as mcbbs_login
+import mcbbs.models as mcbbs_models
+import mcbbs.records as mcbbs_records
+from mcbbs.poster import MCBBSPoster
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"
@@ -14,7 +19,7 @@ OK_RESPONSE = "<script>succeedhandle_mods('u',{},{});</script>"
 
 @pytest.fixture(autouse=True)
 def _no_sleep(monkeypatch):
-    monkeypatch.setattr(poster.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +36,7 @@ class FakeResponse:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise poster.requests.HTTPError(f"HTTP {self.status_code}")
+            raise requests.HTTPError(f"HTTP {self.status_code}")
 
 
 class QuietSession:
@@ -56,7 +61,7 @@ class QuietSession:
 
 
 def _days_ago(days: float) -> str:
-    return time.strftime(poster.TIMESTAMP_FORMAT, time.localtime(time.time() - days * 86400))
+    return time.strftime(mcbbs_records.TIMESTAMP_FORMAT, time.localtime(time.time() - days * 86400))
 
 
 def _record(**overrides):
@@ -108,16 +113,16 @@ class TestRecordTime:
 
     def test_prefers_posted_at(self):
         record = _record(posted_at=_days_ago(10), registered_at=_days_ago(1))
-        started = poster._record_time(record)
+        started = mcbbs_records._record_time(record)
         assert started == pytest.approx(time.time() - 10 * 86400, abs=120)
 
     def test_falls_back_to_registered_at(self):
         record = _record(posted_at="", registered_at=_days_ago(5))
-        assert poster._record_time(record) == pytest.approx(time.time() - 5 * 86400, abs=120)
+        assert mcbbs_records._record_time(record) == pytest.approx(time.time() - 5 * 86400, abs=120)
 
     def test_ignores_updated_at(self):
         record = _record(posted_at="", registered_at="", updated_at=_days_ago(0))
-        assert poster._record_time(record) is None
+        assert mcbbs_records._record_time(record) is None
 
 
 class TestTooOld:
@@ -128,7 +133,7 @@ class TestTooOld:
     def test_negative_limit_is_rejected(self):
         """负数会让窗口变成「立刻过期」，合并配置时直接丢掉。"""
         poster_obj = _make_poster({"max_age_days": -5})
-        assert poster_obj._max_age_days() == poster.DEFAULT_HIGHLIGHT["max_age_days"]
+        assert poster_obj._max_age_days() == mcbbs_config.DEFAULT_HIGHLIGHT["max_age_days"]
 
     def test_promote_restarts_the_waiting_clock(self, tmp_path):
         """提升一条老 legacy 记录要重置「等审核」的起算点，否则立刻判超时。"""
@@ -164,7 +169,7 @@ class TestSweepStopsAtStaleRecords:
         def no_probe(*_args, **_kwargs):
             raise AssertionError("过期记录不该再被探测")
 
-        monkeypatch.setattr(poster, "probe_thread", no_probe)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", no_probe)
         path = _write_records(tmp_path, {
             "news_old": _record(tid=6809, posted_at=_days_ago(40), registered_at=_days_ago(40)),
         })
@@ -180,11 +185,11 @@ class TestSweepStopsAtStaleRecords:
     def test_fresh_pending_still_probed(self, tmp_path, monkeypatch):
         calls = []
 
-        def probe(base, tid, timeout=poster.LOGIN_TIMEOUT):
+        def probe(base, tid, timeout=mcbbs_config.LOGIN_TIMEOUT):
             calls.append(tid)
-            return poster.ThreadProbe(False, forum_fid=45, crumb="幻翼块讯")
+            return mcbbs_models.ThreadProbe(False, forum_fid=45, crumb="幻翼块讯")
 
-        monkeypatch.setattr(poster, "probe_thread", probe)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", probe)
         path = _write_records(tmp_path, {"news_new": _record(tid=6816)})
         poster_obj = _make_poster({"max_age_days": 30})
 
@@ -199,7 +204,7 @@ class TestSweepStopsAtStaleRecords:
         def no_probe(*_args, **_kwargs):
             raise AssertionError("已经等超时的记录不该再探测")
 
-        monkeypatch.setattr(poster, "probe_thread", no_probe)
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread", no_probe)
         path = _write_records(tmp_path, {
             "news_slow": _record(tid=6816, posted_at=_days_ago(10),
                                  registered_at=_days_ago(10), last_error="仍在审核中"),
@@ -277,10 +282,10 @@ class TestNoOpWrites:
     def _run(self, tmp_path, monkeypatch, record):
         path = _write_records(tmp_path, {"news_x": record})
         writes = []
-        monkeypatch.setattr(poster, "save_thread_records",
+        monkeypatch.setattr(mcbbs_highlight, "save_thread_records",
                             lambda *args: writes.append(args))
-        monkeypatch.setattr(poster, "probe_thread",
-                            lambda *a, **k: poster.ThreadProbe(False, forum_fid=45, crumb="幻翼块讯"))
+        monkeypatch.setattr(mcbbs_highlight, "probe_thread",
+                            lambda *a, **k: mcbbs_models.ThreadProbe(False, forum_fid=45, crumb="幻翼块讯"))
         stats = _make_poster({"max_age_days": 30}).process_pending_highlights(path)
         return stats, writes
 
@@ -308,7 +313,7 @@ class TestIndexHistoryAgeGate:
         }, ensure_ascii=False), encoding="utf-8")
         poster_obj = _make_poster({"max_age_days": 30})
         poster_obj.fetch_my_threads = lambda pages=15: [
-            poster.MyThread(tid=6808, title=title, forum_fid=45, forum_name="幻翼块讯"),
+            mcbbs_models.MyThread(tid=6808, title=title, forum_fid=45, forum_name="幻翼块讯"),
         ]
         poster_obj.fetch_forum_threads = lambda pages=3: []
         return poster_obj
@@ -361,7 +366,7 @@ class TestIndexHistoryAgeGate:
         _write_records(tmp_path, {"news_a": _record(state="legacy", posted_at="",
                                                     registered_at=_days_ago(1))})
         writes = []
-        monkeypatch.setattr(poster, "save_thread_records", lambda *a: writes.append(a))
+        monkeypatch.setattr(mcbbs_highlight, "save_thread_records", lambda *a: writes.append(a))
 
         stats = poster_obj.index_history(str(tmp_path), dry_run=True)
 
@@ -373,7 +378,7 @@ class TestIndexHistoryAgeGate:
         """旧文章被重新发一遍：产物日期老，但帖子是新的，仍然要登记。"""
         poster_obj = self._poster(tmp_path, "2026-05-05T15:34:00Z")
         poster_obj.fetch_forum_threads = lambda pages=3: [
-            poster.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=False,
                                posted=time.strftime("%Y-%m-%d")),
         ]
@@ -388,7 +393,7 @@ class TestIndexHistoryAgeGate:
         recent = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 86400))
         poster_obj = self._poster(tmp_path, recent)
         poster_obj.fetch_forum_threads = lambda pages=3: [
-            poster.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=False,
                                posted="2026-01-01"),
         ]
@@ -403,7 +408,7 @@ class TestIndexHistoryAgeGate:
         _write_records(tmp_path, {"news_a": _record(tid=6808, state="legacy", posted_at="",
                                                     registered_at=_days_ago(1))})
         poster_obj.fetch_forum_threads = lambda pages=3: [
-            poster.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=False,
                                posted=time.strftime("%Y-%m-%d")),
         ]
@@ -420,7 +425,7 @@ class TestIndexHistoryAgeGate:
         # 日期相对当前时间取一天前：写死日期过 30 天就会「自己超龄」，用例跟着变红
         posted_day = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400))
         poster_obj.fetch_forum_threads = lambda pages=3: [
-            poster.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=False, posted=posted_day),
         ]
 
@@ -436,7 +441,7 @@ class TestIndexHistoryAgeGate:
         _write_records(tmp_path, {"news_a": _record(state="legacy", posted_at="",
                                                     registered_at=_days_ago(1))})
         poster_obj.fetch_my_threads = lambda pages=15: [
-            poster.MyThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.MyThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
                             recy=True, forum_fid=45, forum_name="幻翼块讯"),
         ]
 
@@ -452,7 +457,7 @@ class TestIndexHistoryAgeGate:
         _write_records(tmp_path, {"news_a": _record(state="legacy", typeid=None,
                                                     posted_at="", registered_at=_days_ago(1))})
         poster_obj.fetch_forum_threads = lambda pages=3: [
-            poster.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
+            mcbbs_models.ForumThread(tid=6808, title="Minecraft 26.4 快照 9 [AI翻译]",
                                typeid=4, color="#3C9D40", bold=False,
                                posted=time.strftime("%Y-%m-%d")),
         ]
@@ -471,7 +476,7 @@ class TestResolveTids:
         poster_obj.session = None
 
         def boom():
-            raise poster.LoginRejected("验证码过不去")
+            raise mcbbs_login.LoginRejected("验证码过不去")
 
         poster_obj.login = boom
         records = {"news_a": _record(tid=None, title="找不到的标题", attempts=0)}
@@ -485,7 +490,7 @@ class TestResolveTids:
         poster_obj = _make_poster({"max_age_days": 30, "exclude_forums": ["块讯回收区"]})
         poster_obj.session = QuietSession()
         poster_obj.fetch_my_threads = lambda pages=2: [
-            poster.MyThread(tid=6816, title="TwitchCon 揭晓 [AI翻译]", recy=False,
+            mcbbs_models.MyThread(tid=6816, title="TwitchCon 揭晓 [AI翻译]", recy=False,
                             forum_fid=45, forum_name="块讯回收区"),
         ]
         records = {"news_a": _record(tid=None, title="TwitchCon 揭晓 [AI翻译]")}
@@ -499,7 +504,7 @@ class TestResolveTids:
         poster_obj = _make_poster({"max_age_days": 30})
         poster_obj.session = QuietSession()
         poster_obj.fetch_my_threads = lambda pages=2: [
-            poster.MyThread(tid=6816, title="完全对不上的标题", forum_fid=45),
+            mcbbs_models.MyThread(tid=6816, title="完全对不上的标题", forum_fid=45),
         ]
         records = {
             "news_a": _record(tid=None, title="甲"),
@@ -520,7 +525,7 @@ class TestRegisterHighlight:
 
         poster_obj._register_highlight(
             "news_a", str(tmp_path),
-            poster.PostResult(url=f"{BASE}/thread-6816-1-1.html", tid=6816),
+            mcbbs_models.PostResult(url=f"{BASE}/thread-6816-1-1.html", tid=6816),
             "normal", "新帖")
 
         record = _read_records(str(tmp_path / ".mcbbs_threads.json"))["news_a"]
@@ -536,7 +541,7 @@ class TestRegisterHighlight:
 
         poster_obj._register_highlight(
             "news_a", str(tmp_path),
-            poster.PostResult(url=f"{BASE}/thread-6816-1-1.html", tid=6816),
+            mcbbs_models.PostResult(url=f"{BASE}/thread-6816-1-1.html", tid=6816),
             "normal", "新帖")
 
         assert not (tmp_path / ".mcbbs_threads.json").exists()
@@ -546,21 +551,21 @@ class TestArtifactReleaseTime:
     def test_reads_release_date_field(self, tmp_path):
         (tmp_path / "news_a.json").write_text(
             json.dumps({"release_date": "2026-11-17T14:00:00Z"}), encoding="utf-8")
-        stamp = poster._artifact_release_time(str(tmp_path), "news_a")
+        stamp = mcbbs_records._artifact_release_time(str(tmp_path), "news_a")
         assert time.strftime("%Y-%m-%d", time.localtime(stamp)) == "2026-11-17"
 
     def test_falls_back_to_date_in_stem(self, tmp_path):
         (tmp_path / "news_a.json").write_text("{}", encoding="utf-8")
-        stamp = poster._artifact_release_time(
+        stamp = mcbbs_records._artifact_release_time(
             str(tmp_path), "news_Something_2026-10-06_16_00_00")
         assert time.strftime("%Y-%m-%d", time.localtime(stamp)) == "2026-10-06"
 
     def test_falls_back_to_english_month_in_stem(self, tmp_path):
         (tmp_path / "news_a.json").write_text("{}", encoding="utf-8")
-        stamp = poster._artifact_release_time(
+        stamp = mcbbs_records._artifact_release_time(
             str(tmp_path), "news_Minecraft_Bedrock_Edition_26.63_Hotfix_Changelog_11_November_2026")
         assert time.strftime("%Y-%m-%d", time.localtime(stamp)) == "2026-11-11"
 
     def test_no_date_returns_none(self, tmp_path):
         (tmp_path / "news_a.json").write_text("{}", encoding="utf-8")
-        assert poster._artifact_release_time(str(tmp_path), "news_Minecraft_Capes") is None
+        assert mcbbs_records._artifact_release_time(str(tmp_path), "news_Minecraft_Capes") is None

@@ -912,7 +912,7 @@ class TestMainRecheckHook:
 class TestMcbbsNotifyHook:
     def test_run_post_enqueues_mcbbs_notification(self, tmp_path, monkeypatch):
         import main
-        import poster as poster_module
+        import mcbbs as poster_module
 
         url = "https://www.mcbbs.co/thread-6969-1-1.html"
         notifications = []
@@ -970,7 +970,7 @@ class TestMcbbsNotifyHook:
 
     def test_run_post_only_enqueues_mcbbs_notification(self, tmp_path, monkeypatch):
         import main
-        import poster as poster_module
+        import mcbbs as poster_module
 
         url = "https://www.mcbbs.co/thread-6969-1-1.html"
         notifications = []
@@ -1017,7 +1017,7 @@ class TestMcbbsNotifyHook:
 
 class TestStandalonePosterNotify:
     def test_standalone_poster_enqueues_with_news_dir(self, tmp_path, monkeypatch):
-        import poster
+        import mcbbs.cli as poster_cli
 
         calls = []
         monkeypatch.setattr(
@@ -1032,7 +1032,7 @@ class TestStandalonePosterNotify:
         }
         url = "https://alternate.example/thread-6969-1-1.html"
 
-        poster._enqueue_notify_after_post(
+        poster_cli._enqueue_notify_after_post(
             config, "news_a", str(tmp_path / "news_a.json"), url, str(tmp_path),
         )
 
@@ -1046,13 +1046,13 @@ class TestStandalonePosterNotify:
         assert kwargs == {"base_url": "https://alternate.example"}
 
     def test_standalone_poster_skips_when_notify_disabled(self, tmp_path, monkeypatch):
-        import poster
+        import mcbbs.cli as poster_cli
 
         def should_not_run(*_args, **_kwargs):
             raise AssertionError("通知未启用时不该登记")
 
         monkeypatch.setattr(notify, "enqueue_mcbbs_notification", should_not_run)
-        poster._enqueue_notify_after_post(
+        poster_cli._enqueue_notify_after_post(
             {"base_url": "https://www.mcbbs.co", "notify": {"enabled": False}},
             "news_a", str(tmp_path / "news_a.json"),
             "https://www.mcbbs.co/thread-6969-1-1.html", str(tmp_path),

@@ -253,7 +253,6 @@ def _filter_and_check_state(all_news: list, config: dict, state_file: str,
         save_dir = config["output"]["save_dir"]
         poster_state_file = os.path.join(save_dir, ".posted.json")
         if os.path.exists(save_dir):
-            from poster import load_posted, save_posted
             existing_posted = load_posted(poster_state_file)
             existing_stems = {
                 os.path.splitext(os.path.basename(p))[0]
@@ -604,7 +603,7 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
     Returns:
         {"success": int, "failed": int, "urls": [发帖地址...]}
     """
-    from poster import MCBBSPoster, load_posted, load_poster_config, save_posted
+    from mcbbs import MCBBSPoster, load_poster_config
 
     result = {"success": 0, "failed": 0, "urls": []}
     started = time.monotonic()
@@ -672,7 +671,7 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
 
 def run_post_only(config: dict, config_path: str | None = None) -> dict:
     """仅发布 output 目录中未发布的文件"""
-    from poster import MCBBSPoster, load_posted, load_poster_config, save_posted
+    from mcbbs import MCBBSPoster, load_poster_config
 
     result = {"success": 0, "failed": 0, "urls": []}
     started = time.monotonic()
@@ -1315,6 +1314,7 @@ def _log_runtime_selfcheck():
     hashes = []
     for pattern in (os.path.join(PROJECT_DIR, "*.py"),
                     os.path.join(PROJECT_DIR, "bili", "*.py"),
+                    os.path.join(PROJECT_DIR, "mcbbs", "*.py"),
                     os.path.join(PROJECT_DIR, "tools", "*.py")):
         for path in sorted(glob.glob(pattern)):
             rel = os.path.relpath(path, PROJECT_DIR)

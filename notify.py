@@ -14,7 +14,7 @@ import requests
 
 from bili.poster import BiliError, build_summary, load_cookies
 from log_setup import log_info, log_warning
-from poster import build_thread_title, probe_thread
+from mcbbs import build_thread_title, probe_thread
 from utils import load_thread_records, save_json_atomic, thread_records_path
 
 MESSAGE_HEADER = "【幻翼块讯 更新】"

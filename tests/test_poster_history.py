@@ -2,11 +2,17 @@
 import argparse
 import json
 import sys
+import time
 
 import pytest
+import requests
 
-import poster
-from poster import MCBBSPoster
+import mcbbs.cli as mcbbs_cli
+import mcbbs.models as mcbbs_models
+import mcbbs.posting as mcbbs_posting
+import mcbbs.records as mcbbs_records
+from mcbbs.poster import MCBBSPoster
+from utils import save_thread_records
 
 BASE = "https://www.mcbbs.co"
 FORMHASH = "abc12345"
@@ -14,7 +20,7 @@ FORMHASH = "abc12345"
 
 @pytest.fixture(autouse=True)
 def _no_sleep(monkeypatch):
-    monkeypatch.setattr(poster.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
 
 
 @pytest.fixture(autouse=True)
@@ -64,26 +70,26 @@ def _legacy(**overrides):
 
 class TestNewsTypeResolution:
     def test_module_tag_wins_over_title(self):
-        assert poster._resolve_news_type(
+        assert mcbbs_posting._resolve_news_type(
             "[module_bedrock_beta_header]正文", "Minecraft Snapshot", "快照") == "bedrock_beta"
 
     def test_falls_back_to_english_then_chinese_then_normal(self):
-        assert poster._resolve_news_type("正文", "Minecraft 25w08a Snapshot", "") == "java_snapshot"
-        assert poster._resolve_news_type("正文", "Some news", "26 快照 9") == "java_snapshot"
-        assert poster._resolve_news_type("正文", "Some news", "某条资讯") == "normal"
+        assert mcbbs_posting._resolve_news_type("正文", "Minecraft 25w08a Snapshot", "") == "java_snapshot"
+        assert mcbbs_posting._resolve_news_type("正文", "Some news", "26 快照 9") == "java_snapshot"
+        assert mcbbs_posting._resolve_news_type("正文", "Some news", "某条资讯") == "normal"
 
     def test_local_type_reads_artifacts(self, tmp_path):
         _seed_news(tmp_path, "news_a", title="Minecraft Beta 26.70.24", message="")
-        assert poster._local_news_type(str(tmp_path), "news_a") == "bedrock_beta"
+        assert mcbbs_records._local_news_type(str(tmp_path), "news_a") == "bedrock_beta"
 
     def test_local_type_without_json_is_normal(self, tmp_path):
-        assert poster._local_news_type(str(tmp_path), "missing") == "normal"
+        assert mcbbs_records._local_news_type(str(tmp_path), "missing") == "normal"
 
 
 class TestScanOutputTitles:
     def test_collects_both_title_forms(self, tmp_path):
         _seed_news(tmp_path, "news_a", title="Minecraft 26.4 快照 9", translated="Minecraft 26.4 快照 9")
-        titles = poster._scan_output_titles(str(tmp_path))
+        titles = mcbbs_records._scan_output_titles(str(tmp_path))
         assert titles["Minecraft 26.4 快照 9 [AI翻译]"] == "news_a"
         assert titles["Minecraft 26.4 快照 9"] == "news_a"
 
@@ -92,7 +98,7 @@ class TestScanOutputTitles:
         (tmp_path / "news_a.opus.json").write_text(json.dumps({"title": "A"}), encoding="utf-8")
         (tmp_path / ".posted_bili.json").write_text('["x"]', encoding="utf-8")
         (tmp_path / "broken.json").write_text("{", encoding="utf-8")
-        titles = poster._scan_output_titles(str(tmp_path))
+        titles = mcbbs_records._scan_output_titles(str(tmp_path))
         assert set(titles.values()) == {"news_a"}
 
 
@@ -100,8 +106,8 @@ class TestIndexHistory:
     def test_records_matched_history_as_legacy(self, tmp_path, monkeypatch):
         _seed_news(tmp_path, "news_a", title="Minecraft 26.4 快照 9", translated="Minecraft 26.4 快照 9")
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads", lambda self, pages=2: [
-            poster.MyThread(6816, "Minecraft 26.4 快照 9 [AI翻译]", forum_name="幻翼块讯"),
-            poster.MyThread(6815, "和产物对不上的帖子", forum_name="幻翼块讯"),
+            mcbbs_models.MyThread(6816, "Minecraft 26.4 快照 9 [AI翻译]", forum_name="幻翼块讯"),
+            mcbbs_models.MyThread(6815, "和产物对不上的帖子", forum_name="幻翼块讯"),
         ])
 
         stats = _make_poster().index_history(str(tmp_path))
@@ -120,7 +126,7 @@ class TestIndexHistory:
         _write_records(tmp_path, {"news_a": _legacy(tid=6816, state="done")})
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6816, "Minecraft 26.4 快照 9 [AI翻译]")])
+                                mcbbs_models.MyThread(6816, "Minecraft 26.4 快照 9 [AI翻译]")])
 
         stats = _make_poster().index_history(str(tmp_path))
 
@@ -131,7 +137,7 @@ class TestIndexHistory:
     def test_skips_type_without_color(self, tmp_path, monkeypatch):
         _seed_news(tmp_path, "news_c", title="某条时评", message="[module_commentary_header]正文")
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
-                            lambda self, pages=2: [poster.MyThread(6820, "某条时评 [AI翻译]")])
+                            lambda self, pages=2: [mcbbs_models.MyThread(6820, "某条时评 [AI翻译]")])
 
         stats = _make_poster().index_history(str(tmp_path))
 
@@ -144,7 +150,7 @@ class TestIndexHistory:
         _seed_news(tmp_path, "news_a", title="Minecraft 电影建造挑战投票活动")
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6700, "Minecraft 电影建造挑战投票活动 [AI翻译]",
+                                mcbbs_models.MyThread(6700, "Minecraft 电影建造挑战投票活动 [AI翻译]",
                                                 recy=True, forum_name="幻翼块讯")])
 
         stats = _make_poster().index_history(str(tmp_path))
@@ -158,7 +164,7 @@ class TestIndexHistory:
         _seed_news(tmp_path, "news_a", title="Minecraft 电影建造挑战投票活动")
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6701, "Minecraft 电影建造挑战投票活动 [AI翻译]",
+                                mcbbs_models.MyThread(6701, "Minecraft 电影建造挑战投票活动 [AI翻译]",
                                                 forum_name="块讯回收区")])
 
         stats = _make_poster().index_history(str(tmp_path))
@@ -171,7 +177,7 @@ class TestIndexHistory:
         _seed_news(tmp_path, "news_a", title="Minecraft 26.4 快照 9")
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6702, "Minecraft 26.4 快照 9 [AI翻译]",
+                                mcbbs_models.MyThread(6702, "Minecraft 26.4 快照 9 [AI翻译]",
                                                 forum_fid=47)])
 
         poster_obj = MCBBSPoster({
@@ -187,7 +193,7 @@ class TestIndexHistory:
         _seed_news(tmp_path, "news_a", title="Minecraft 26.4 快照 9")
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6703, "Minecraft 26.4 快照 9 [AI翻译]",
+                                mcbbs_models.MyThread(6703, "Minecraft 26.4 快照 9 [AI翻译]",
                                                 forum_name="幻翼块讯")])
 
         stats = _make_poster().index_history(str(tmp_path), dry_run=True)
@@ -203,11 +209,11 @@ class TestIndexHistorySiteState:
         _seed_news(tmp_path, "news_a", title="Minecraft 26.4 快照 8")
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
+                                mcbbs_models.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
                                                 forum_name="幻翼块讯")])
         monkeypatch.setattr(MCBBSPoster, "fetch_forum_threads",
                             lambda self, pages=3: [
-                                poster.ForumThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
+                                mcbbs_models.ForumThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
                                                    typeid=4, type_name="Java版资讯",
                                                    color="#3C9D40", bold=True)])
 
@@ -223,10 +229,10 @@ class TestIndexHistorySiteState:
         _seed_news(tmp_path, "news_a", title="Minecraft 26.4 快照 8")
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]")])
+                                mcbbs_models.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]")])
 
         def boom(self, pages=3):
-            raise poster.requests.ConnectionError("boom")
+            raise requests.ConnectionError("boom")
 
         monkeypatch.setattr(MCBBSPoster, "fetch_forum_threads", boom)
 
@@ -240,10 +246,10 @@ class TestIndexHistorySiteState:
         _seed_news(tmp_path, "news_a", title="Minecraft 26.4 快照 8")
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]")])
+                                mcbbs_models.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]")])
         monkeypatch.setattr(MCBBSPoster, "fetch_forum_threads",
                             lambda self, pages=3: [
-                                poster.ForumThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
+                                mcbbs_models.ForumThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
                                                    typeid=4)])
 
         _make_poster().index_history(str(tmp_path))
@@ -258,10 +264,10 @@ class TestIndexHistorySiteState:
         _write_records(tmp_path, {"news_a": _legacy(tid=6773, bold=False, color="#3C9D40")})
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]")])
+                                mcbbs_models.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]")])
         monkeypatch.setattr(MCBBSPoster, "fetch_forum_threads",
                             lambda self, pages=3: [
-                                poster.ForumThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
+                                mcbbs_models.ForumThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
                                                    typeid=4, color="#3C9D40", bold=True)])
 
         stats = _make_poster().index_history(str(tmp_path))
@@ -277,10 +283,10 @@ class TestIndexHistorySiteState:
         _write_records(tmp_path, {"news_a": _legacy(tid=6773, state="pending", bold=True)})
         monkeypatch.setattr(MCBBSPoster, "fetch_my_threads",
                             lambda self, pages=2: [
-                                poster.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]")])
+                                mcbbs_models.MyThread(6773, "Minecraft 26.4 快照 8 [AI翻译]")])
         monkeypatch.setattr(MCBBSPoster, "fetch_forum_threads",
                             lambda self, pages=3: [
-                                poster.ForumThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
+                                mcbbs_models.ForumThread(6773, "Minecraft 26.4 快照 8 [AI翻译]",
                                                    typeid=4, bold=False)])
 
         stats = _make_poster().index_history(str(tmp_path))
@@ -331,9 +337,9 @@ class TestHighlightStatus:
         })
         monkeypatch.setattr(MCBBSPoster, "fetch_forum_threads",
                             lambda self, pages=3: [
-                                poster.ForumThread(6808, "a", typeid=4,
+                                mcbbs_models.ForumThread(6808, "a", typeid=4,
                                                    color="#3C9D40", bold=True),
-                                poster.ForumThread(6773, "b", typeid=4,
+                                mcbbs_models.ForumThread(6773, "b", typeid=4,
                                                    color="#3C9D40", bold=False)])
 
         stats = _make_poster().highlight_status(str(tmp_path / ".mcbbs_threads.json"))
@@ -360,7 +366,7 @@ class TestHighlightStatus:
         _write_records(tmp_path, {"news_a": _legacy(tid=6808)})
 
         def boom(self, pages=3):
-            raise poster.requests.ConnectionError("boom")
+            raise requests.ConnectionError("boom")
 
         monkeypatch.setattr(MCBBSPoster, "fetch_forum_threads", boom)
 
@@ -377,14 +383,14 @@ class TestMainDispatch:
         monkeypatch.setattr(sys, "argv", ["poster.py", "--dir", str(tmp_path), *flags])
         # 账号留空：一旦走错到发帖路径会以「未配置账号密码」退出 1，
         # 和补高亮入口的 0 区分得开
-        monkeypatch.setattr(poster, "load_poster_config", lambda *a, **k: {
+        monkeypatch.setattr(mcbbs_cli, "load_poster_config", lambda *a, **k: {
             "base_url": "https://www.mcbbs.co", "forum_fid": 45,
             "username": "", "password": "", "sortid_map": {},
         })
-        monkeypatch.setattr(poster, "_run_highlight_cli",
+        monkeypatch.setattr(mcbbs_cli, "_run_highlight_cli",
                             lambda *args: calls.append(args) or 0)
         with pytest.raises(SystemExit) as exit_info:
-            poster.main()
+            mcbbs_cli.main()
         return exit_info.value.code, calls
 
     @pytest.mark.parametrize("flag", ["--reconcile-bold", "--highlight-status",
@@ -414,10 +420,10 @@ class TestHighlightCli:
             def process_pending_highlights(self, records_path):
                 calls.append(records_path)
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
         _write_records(tmp_path, {"news_a": _legacy(state="pending")})
 
-        code = poster._run_highlight_cli(self._args(dry_run=True),
+        code = mcbbs_cli._run_highlight_cli(self._args(dry_run=True),
                                          {"username": "u", "password": "p"},
                                          str(tmp_path), str(tmp_path / ".mcbbs_threads.json"))
 
@@ -434,11 +440,11 @@ class TestHighlightCli:
             def process_pending_highlights(self, records_path):
                 calls.append(records_path)
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
         records_path = str(tmp_path / ".mcbbs_threads.json")
         _write_records(tmp_path, {"news_a": _legacy(state="pending")})
 
-        code = poster._run_highlight_cli(self._args(),
+        code = mcbbs_cli._run_highlight_cli(self._args(),
                                          {"username": "u", "password": "p"},
                                          str(tmp_path), records_path)
 
@@ -446,13 +452,13 @@ class TestHighlightCli:
         assert calls == [records_path]
 
     def test_missing_news_dir_is_error(self, tmp_path):
-        code = poster._run_highlight_cli(self._args(), {"username": "u", "password": "p"},
+        code = mcbbs_cli._run_highlight_cli(self._args(), {"username": "u", "password": "p"},
                                          str(tmp_path / "nope"), str(tmp_path / ".mcbbs_threads.json"))
         assert code == 1
 
     def test_index_history_requires_credentials(self, tmp_path):
         _seed_news(tmp_path, "news_a", title="A")
-        code = poster._run_highlight_cli(self._args(index_history=True, dry_run=False),
+        code = mcbbs_cli._run_highlight_cli(self._args(index_history=True, dry_run=False),
                                          {"username": "", "password": ""},
                                          str(tmp_path), str(tmp_path / ".mcbbs_threads.json"))
         assert code == 1
@@ -468,8 +474,8 @@ class TestHighlightCli:
                 called.append(records_path)
                 return {"checked": 3, "same": 3, "different": 0, "missing": 0}
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
-        code = poster._run_highlight_cli(self._args(highlight_only=False, highlight_status=True),
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
+        code = mcbbs_cli._run_highlight_cli(self._args(highlight_only=False, highlight_status=True),
                                          {"username": "", "password": ""},
                                          str(tmp_path), str(tmp_path / ".mcbbs_threads.json"))
 
@@ -486,8 +492,8 @@ class TestHighlightCli:
             def highlight_status(self, records_path, pages=3):
                 return {"checked": 0, "same": 0, "different": 0, "missing": 0}
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
-        code = poster._run_highlight_cli(self._args(highlight_only=False, highlight_status=True),
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
+        code = mcbbs_cli._run_highlight_cli(self._args(highlight_only=False, highlight_status=True),
                                          {"username": "", "password": ""},
                                          str(tmp_path), str(tmp_path / ".mcbbs_threads.json"))
 
@@ -502,20 +508,20 @@ class TestHighlightCli:
                 pass
 
             def _save_records(self, records_path, records):
-                poster.save_thread_records(records_path, records)
+                save_thread_records(records_path, records)
 
             def process_pending_highlights(self, records_path, only=None):
                 calls.append((records_path, only))
                 return {"pending": 1, "highlighted": 1, "failed": 0}
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
         records_path = str(tmp_path / ".mcbbs_threads.json")
         _write_records(tmp_path, {
             "news_a": _legacy(tid=6808, state="legacy", bold=False),
             "news_b": _legacy(tid=6773, state="legacy"),
         })
 
-        code = poster._run_highlight_cli(
+        code = mcbbs_cli._run_highlight_cli(
             self._args(highlight_only=False, highlight_stem="news_a", bold=True),
             {"username": "u", "password": "p"}, str(tmp_path), records_path)
 
@@ -528,12 +534,12 @@ class TestHighlightCli:
         assert calls == [(records_path, "news_a")]
 
     def test_highlight_stem_dry_run_writes_nothing(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "MCBBSPoster", lambda config: type(
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", lambda config: type(
             "P", (), {"process_pending_highlights": lambda self, path: {}})())
         records_path = str(tmp_path / ".mcbbs_threads.json")
         _write_records(tmp_path, {"news_a": _legacy(tid=6808, state="legacy")})
 
-        code = poster._run_highlight_cli(
+        code = mcbbs_cli._run_highlight_cli(
             self._args(highlight_only=False, highlight_stem="news_a", dry_run=True),
             {"username": "u", "password": "p"}, str(tmp_path), records_path)
 
@@ -541,8 +547,8 @@ class TestHighlightCli:
         assert _read_records(records_path)["news_a"]["state"] == "legacy"
 
     def test_highlight_tid_requires_colour(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "MCBBSPoster", lambda config: type("P", (), {})())
-        code = poster._run_highlight_cli(
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", lambda config: type("P", (), {})())
+        code = mcbbs_cli._run_highlight_cli(
             self._args(highlight_only=False, highlight_tid=6816),
             {"username": "u", "password": "p"},
             str(tmp_path), str(tmp_path / ".mcbbs_threads.json"))
@@ -560,10 +566,10 @@ class TestHighlightCli:
                 pass
 
             def _save_records(self, records_path, records):
-                poster.save_thread_records(records_path, records)
+                save_thread_records(records_path, records)
 
             def fetch_forum_threads(self, pages=3):
-                return [poster.ForumThread(6816, "TwitchCon 揭晓 2027 年首个游戏更新",
+                return [mcbbs_models.ForumThread(6816, "TwitchCon 揭晓 2027 年首个游戏更新",
                                            typeid=16, color="", bold=False,
                                            posted="2026-11-18")]
 
@@ -571,10 +577,10 @@ class TestHighlightCli:
                 calls.append((records_path, only))
                 return {"pending": 1, "highlighted": 1, "failed": 0}
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
         records_path = str(tmp_path / ".mcbbs_threads.json")
 
-        code = poster._run_highlight_cli(
+        code = mcbbs_cli._run_highlight_cli(
             self._args(highlight_only=False, highlight_tid=6816, color="#EC1282"),
             {"username": "u", "password": "p"}, str(tmp_path), records_path)
 
@@ -599,19 +605,19 @@ class TestHighlightCli:
                 pass
 
             def _save_records(self, records_path, records):
-                poster.save_thread_records(records_path, records)
+                save_thread_records(records_path, records)
 
             def fetch_forum_threads(self, pages=3):
-                return [poster.ForumThread(6772, "新的观看时长挑战 [AI翻译]",
+                return [mcbbs_models.ForumThread(6772, "新的观看时长挑战 [AI翻译]",
                                            typeid=16, color="#2B65B7", bold=True)]
 
             def process_pending_highlights(self, records_path, only=None):
                 return {"pending": 1, "highlighted": 1, "failed": 0}
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
         records_path = str(tmp_path / ".mcbbs_threads.json")
 
-        code = poster._run_highlight_cli(
+        code = mcbbs_cli._run_highlight_cli(
             self._args(highlight_only=False, highlight_tid=6772, color="#2B65B7"),
             {"username": "u", "password": "p"}, str(tmp_path), records_path)
 
@@ -628,20 +634,20 @@ class TestHighlightCli:
                 pass
 
             def _save_records(self, records_path, records):
-                poster.save_thread_records(records_path, records)
+                save_thread_records(records_path, records)
 
             def fetch_forum_threads(self, pages=3):
-                return [poster.ForumThread(6816, "TwitchCon 揭晓 2027 年首个游戏更新",
+                return [mcbbs_models.ForumThread(6816, "TwitchCon 揭晓 2027 年首个游戏更新",
                                            typeid=16, color="", bold=False)]
 
             def process_pending_highlights(self, records_path, only=None):
                 return {"pending": 1, "highlighted": 1, "failed": 0}
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
         records_path = str(tmp_path / ".mcbbs_threads.json")
         _write_records(tmp_path, {"news_twitchcon": _legacy(tid=6816, state="legacy")})
 
-        code = poster._run_highlight_cli(
+        code = mcbbs_cli._run_highlight_cli(
             self._args(highlight_only=False, highlight_tid=6816, color="#EC1282"),
             {"username": "u", "password": "p"}, str(tmp_path), records_path)
 
@@ -661,10 +667,10 @@ class TestHighlightCli:
             def fetch_forum_threads(self, pages=3):
                 return []
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
         records_path = str(tmp_path / ".mcbbs_threads.json")
 
-        code = poster._run_highlight_cli(
+        code = mcbbs_cli._run_highlight_cli(
             self._args(highlight_only=False, highlight_tid=6816, color="#EC1282",
                        bold=True, dry_run=True),
             {"username": "u", "password": "p"}, str(tmp_path), records_path)
@@ -673,11 +679,11 @@ class TestHighlightCli:
         assert not (tmp_path / ".mcbbs_threads.json").exists()
 
     def test_highlight_stem_unknown_reports_error(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(poster, "MCBBSPoster", lambda config: type("P", (), {})())
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", lambda config: type("P", (), {})())
         records_path = str(tmp_path / ".mcbbs_threads.json")
         _write_records(tmp_path, {"news_a": _legacy()})
 
-        code = poster._run_highlight_cli(
+        code = mcbbs_cli._run_highlight_cli(
             self._args(highlight_only=False, highlight_stem="nope"),
             {"username": "u", "password": "p"}, str(tmp_path), records_path)
 
@@ -695,16 +701,16 @@ class TestHighlightCli:
                 pass
 
             def _save_records(self, records_path, records):
-                poster.save_thread_records(records_path, records)
+                save_thread_records(records_path, records)
 
             def process_pending_highlights(self, records_path, only=None):
                 return {"pending": 1, "highlighted": 0, "failed": 0, **outcome}
 
-        monkeypatch.setattr(poster, "MCBBSPoster", FakePoster)
+        monkeypatch.setattr(mcbbs_cli, "MCBBSPoster", FakePoster)
         records_path = str(tmp_path / ".mcbbs_threads.json")
         _write_records(tmp_path, {"news_a": _legacy(tid=6808, state="legacy")})
 
-        code = poster._run_highlight_cli(
+        code = mcbbs_cli._run_highlight_cli(
             self._args(highlight_only=False, highlight_stem="news_a", bold=True),
             {"username": "u", "password": "p"}, str(tmp_path), records_path)
 

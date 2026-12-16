@@ -155,6 +155,10 @@ class TestPostNewsFile:
             no_image=True, attach_json=False,
         )
         assert url == f"{BASE}/thread-7400-1-1.html"
+        identity = json.loads((tmp_path / ".mcbbs_posts.json").read_text(encoding="utf-8"))
+        assert identity["news_x"]["tid"] == 7400
+        assert identity["news_x"]["url"] == url
+        assert identity["news_x"]["identity_confirmed"] is True
 
 
 class TestBuildThreadTitle:

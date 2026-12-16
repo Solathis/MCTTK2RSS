@@ -255,6 +255,8 @@ class TestConfigStructure:
             assert isinstance(notify_cfg["inbox_dir"], str) and notify_cfg["inbox_dir"]
         if "summary_max_chars" in notify_cfg:
             assert isinstance(notify_cfg["summary_max_chars"], int) and notify_cfg["summary_max_chars"] > 0
+        if "pending_max_age_hours" in notify_cfg:
+            assert isinstance(notify_cfg["pending_max_age_hours"], int) and notify_cfg["pending_max_age_hours"] > 0
 
     def test_feedback_site_structure(self, config):
         if "feedback_site" not in config:

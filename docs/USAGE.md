@@ -270,18 +270,26 @@ cookie 过期（投稿报 `-101` / `-111`）时重跑一次即可。然后在 `c
 
 **审核通过后的群推送（pushrelay）**：`notify.enabled` 打开后，MCBBS 发帖成功与 B站专栏投稿成功
 （`submit: "publish"`，草稿不算）都不会立刻推送，而是先按文章 stem 登记到
-`output/.notify_pending.json`（同一篇文章在两个平台的条目会合并）。下一轮运行（全流程或
-`--post-only`，默认每小时一次）会分别确认：
+`output/.notify_pending.json`；每个平台保存自己的标题/摘要快照（`platforms.mcbbs` /
+`platforms.bili`），同一篇文章在两个平台的条目会合并到同一个 stem。通知账本
+`output/.notify_ledger.json` 记录已交付的 stem 和各平台上次处理到的位置；首次启用会把当时
+已发布记录里的历史文章登记为基线，不会把旧文章整批补推。发帖后通知登记失败（例如队列写盘失败）
+不影响已成功的发帖；下一轮会扫描 `.posted.json` / `.posted_bili.json` 里缺失通知状态的 stem，
+并结合发帖时写入的 `output/.mcbbs_posts.json` / `output/.bili_posts.json` 补登记。下一轮运行
+（全流程或 `--post-only`，默认每小时一次）会分别确认：
 
 - MCBBS：匿名探测帖子页，确认帖子已过审可见；
 - B站：回查创作中心稿件列表，确认 `state` 为已发布（`0`/`1`）。
 
 **任一平台确认可见/发布就写** `output/notify/inbox/<stem>.txt`，把「标题 + 摘要 + 短链接」发出去；
-如果同一篇文章在另一个平台也发布过但仍在审核，它的短链接会一并附上，至少有一条能正常打开。
-两个平台都还在审核时留在队列；B站未通过/已删除（`-1`/`-4`）时若还有 MCBBS 条目就继续等 MCBBS
-过审，否则丢弃并记日志。MCBBS 响应没拿到 tid 时靠 `.mcbbs_threads.json` 的帖子记录补链接后再探测。
-回查放在本轮发布之前，所以当轮刚发的文章一定等到下一轮确认；`--dry-run` / `--scrape-only` 不回查。
-缺 B站 cookie 时 B站状态本轮不更新，但 MCBBS 条目仍按匿名探测处理。推送文本样例：
+文案取「已确认可见平台」自己的标题与摘要快照，不会拿未过审版本的文案放行另一个平台；如果同一篇文章
+在另一个平台也登记过但仍在审核，它的短链接会一并附上，至少有一条能正常打开。**同一个 stem 只通知
+一次**：首次通知后另一个平台才过审不会补发，也不会改写已经写入的 inbox 消息。两个平台都还在审核时
+留在队列；B站未通过/已删除（`-1`/`-4`）时若还有 MCBBS 条目就继续等 MCBBS 过审（同时去掉被拒平台
+的文案与链接），否则丢弃并记日志。待推送条目超过 `notify.pending_max_age_hours`（默认 168 小时）
+仍未确认就移出队列并记日志；已经确认可见的不受影响。回查放在本轮发布之前，所以当轮刚发的文章
+一定等到下一轮确认；`--dry-run` / `--scrape-only` 不回查。缺 B站 cookie 时 B站状态本轮不更新，
+但 MCBBS 条目仍按匿名探测处理。推送文本样例：
 
 ```text
 【幻翼块讯 更新】
@@ -298,20 +306,20 @@ mcbbs.co/thread-6969-1-1.html
 
 注意：
 
-- 同一篇文章的链接只在**第一次**写入 inbox 时合并，且不会改写已经写入的消息。若首次写入后另一个
-  平台才发布/过审：
-  - `<stem>.txt` 仍在 inbox：`write_inbox` 会跳过写入并清掉新登记的条目，后来平台的链接不会进入旧消息；
-  - 文件已被 pushrelay 取走：后来平台过审后会再次写入同名 `<stem>.txt`，是否再发一条群消息取决于
-    pushrelay 的消费与发送时机；先检查 inbox / sent，再决定是否需要人工补发。
+- 同一篇文章的链接只在**第一次**写入 inbox 时合并，且不会改写已经写入的消息；首次通知后另一个平台
+  才发布/过审，不会补发。先检查 inbox / sent，再决定是否需要人工补发。
 - 独立运行 `python poster.py` 发帖成功也会登记通知；其 `--dir` 必须与 `output.save_dir` 一致，否则通知
-  条目写在 `--dir` 下，例行回查不会读取。目录不一致时，把该目录下的 `.notify_pending.json` 与
-  `.mcbbs_threads.json`、`notify/` 移到 `output.save_dir` 对应位置（或调整配置）后再跑回查。
+  条目写在 `--dir` 下，例行回查不会读取。目录不一致时，把该目录下的 `.notify_pending.json`、
+  `.notify_ledger.json`、`.mcbbs_posts.json`、`.mcbbs_threads.json`、`notify/` 移到
+  `output.save_dir` 对应位置（或调整配置）后再跑回查。
 - 手动运行与定时任务可能重叠；队列读改写和交付前校验由进程间锁串行化。
-- 回滚到不支持 MCBBS 通知的旧版本前，先确认 `.notify_pending.json` 里没有仍待处理的 MCBBS-only 条目，
-  必要时备份或清理，旧版本不会消费它们。
-- MCBBS 响应为 `(需审核)` 且没有 tid 时，链接靠发帖时写入的 `.mcbbs_threads.json` 补；高亮关闭或文章
-  类型没有有效高亮颜色时不会生成该记录，这类条目即使帖子已公开也会继续等待。单轮探测有总时限，
-  超时的条目留到下轮，并会被轮转到未超时条目之后。
+- 回滚到旧版本前，先让当前版本把待处理通知跑完，或备份/清理 `.notify_pending.json`；队列里的 v2 条目
+  （带 `version`/`platforms`、没有旧顶层字段）会被旧版本忽略，不会误发，但旧版本也不会继续处理它们。
+  `.notify_ledger.json`、`.mcbbs_posts.json`、`.bili_posts.json` 是通知专用状态，旧版本不读取。
+- MCBBS 响应为 `(需审核)` 且没有 tid 时，通知身份来自发帖时写入的 `.mcbbs_posts.json`（与高亮开关
+  无关）；仍然拿不到 tid 时，回查会登录「我的帖子」按**精确标题**找唯一帖子，找不到、同标题多个候选
+  或来自列表兜底的 tid 都不会用于推送。`.mcbbs_threads.json` 只负责高亮，不再作为通知身份来源。
+  单轮 MCBBS 探测有总时限，超时的条目留到下轮，并会被轮转到未超时条目之后。
 
 链接去掉协议头与 `www.`（实测 QQ 主动消息带 `http://` / `https://` 可能被拒）。MCTTK 只负责写
 `output/notify/inbox/`，目标群、凭据、发送节奏都由 pushrelay 侧配置：pushrelay 容器需要把
@@ -321,6 +329,7 @@ mcbbs.co/thread-6969-1-1.html
 对应平台的群推送文本（`bilibili.enabled: false` 同样不阻止回查已有的 B站条目）。只想暂停后续通知、
 保留发帖时，把 `notify.enabled` 设为 false；该开关只停止后续登记与回查，不会清除或阻止发送已写入
 `output/notify/inbox/` 的文件，要立即停发还需暂停 pushrelay 的 inbox 扫描任务（并自行决定是否清理未发送文件）。
+关闭期间新发布的文章不会在重新打开后补推（账本会记下各平台最后处理到的位置）。
 
 也可以通过 `.env` 文件或环境变量传入敏感信息（优先级高于 config.json）：
 
@@ -1031,7 +1040,8 @@ git diff --cached --quiet || {
   "notify": {
     "enabled": false,
     "inbox_dir": "notify/inbox",
-    "summary_max_chars": 200
+    "summary_max_chars": 200,
+    "pending_max_age_hours": 168
   },
   "output": {
     "save_dir": "output"
@@ -1146,7 +1156,8 @@ git diff --cached --quiet || {
   要真补投就用 `--post-only --bili-backfill`。删除 `output/.mcbbs_threads.json` 只是丢掉
   高亮的追踪记录（已发出去的帖子不受影响），但发帖后还没补上高亮的帖子就找不回来了
 - **状态文件不入库**：`.state.json` / `.posted.json` / `.posted_bili.json` /
-  `.mcbbs_threads.json` / `.notify_pending.json` 与 `output/notify/` 共享目录都写在输出目录里、被 `.gitignore` 显式忽略 —— 它们属于具体部署的
+  `.mcbbs_threads.json` / `.mcbbs_posts.json` / `.bili_posts.json` /
+  `.notify_pending.json` / `.notify_ledger.json` 与 `output/notify/` 共享目录都写在输出目录里、被 `.gitignore` 显式忽略 —— 它们属于具体部署的
   `output` 卷，不是源码。换机器、重建卷、重装容器之前把整个 `output/` 备份出来：只丢
   `.posted.json` 而 `.state.json` 还在，等于「一篇都没发过」，默认开启的
   `retry.backfill_unposted` 会把还留着的文章重新发一遍；两份一起丢反倒是「首次运行」——

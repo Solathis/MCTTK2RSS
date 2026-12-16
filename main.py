@@ -981,9 +981,18 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
             result["urls"].append(outcome["url"])
         elif outcome.get("edit_url"):
             result["drafts"].append(outcome["edit_url"])
+        # 通知登记与已投稿是两次写盘；先把稿件身份和摘要快照落盘，登记失败时还能恢复
+        try:
+            from bili.identity import record_post_identity
+
+            record_post_identity(
+                save_dir, stem, outcome, summary_limit=notify.summary_limit(config),
+            )
+        except Exception as e:  # noqa: BLE001 - 身份快照写不了也不能把投稿记成失败
+            log_warning("[通知] 写入 B站 投稿身份失败（不影响投稿）: %s（%s）", stem, e)
         posted.add(stem)
         save_posted(state_file, posted)
-        notify.enqueue_bili_notification(config, stem, json_path, outcome)
+        _enqueue_bili_notification(config, stem, json_path, outcome)
         log_info("[专栏] ✓ 完成: %s（%s，用时 %s）", stem,
                  outcome.get("state_desc") or "已保存草稿", elapsed_since(item_started))
 
@@ -992,6 +1001,14 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
             time.sleep(interval)
 
     return result
+
+
+def _enqueue_bili_notification(config: dict, stem: str, json_path: str, outcome: dict) -> None:
+    """B站投稿成功后登记推送；通知登记失败不影响已成功的投稿结果。"""
+    try:
+        notify.enqueue_bili_notification(config, stem, json_path, outcome)
+    except Exception as e:  # noqa: BLE001 - 通知只是附加动作，不能把投稿记成失败
+        log_warning("[通知] 登记 B站 推送失败（不影响投稿）: %s（%s）", stem, e)
 
 
 def _check_bili_login(poster) -> bool:
@@ -1230,9 +1247,6 @@ def _should_run_notify_recheck(args) -> bool:
 def _run_notify_recheck(config: dict) -> None:
     """回查待审核的 MCBBS / B站文章；任一平台确认可见后写入 pushrelay 的 inbox。"""
     if not notify.is_enabled(config):
-        return
-    save_dir = config["output"]["save_dir"]
-    if not notify.has_pending(save_dir):
         return
     try:
         notify.recheck_pending(config)

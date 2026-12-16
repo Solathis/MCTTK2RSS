@@ -246,6 +246,7 @@ DEFAULT_CONFIG = {
         # 相对 output.save_dir；pushrelay 把同一个目录挂到容器内 /notify
         "inbox_dir": "notify/inbox",
         "summary_max_chars": 200,
+        "pending_max_age_hours": 168,
     },
 }
 

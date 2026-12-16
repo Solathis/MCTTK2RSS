@@ -93,11 +93,8 @@ def _merge_highlight(raw) -> dict:
     return merged
 
 
-def load_poster_config(config_path: str = None) -> dict:
-    """从统一 config.json 中提取 mcbbs 相关配置"""
-    if config_path is None:
-        config_path = os.path.join(CONFIG_DIR, "config.json")
-
+def build_poster_config(full_config: dict | None) -> dict:
+    """从统一配置字典提取 mcbbs 配置；环境变量覆盖与 load_poster_config 同一口径。"""
     cfg = {
         "base_url": "https://www.mcbbs.co",
         "forum_fid": 2,
@@ -108,29 +105,22 @@ def load_poster_config(config_path: str = None) -> dict:
         "login_retry": dict(DEFAULT_LOGIN_RETRY),
         "highlight": deepcopy(DEFAULT_HIGHLIGHT),
     }
-
-    if os.path.exists(config_path):
-        try:
-            # utf-8-sig：与 scraper.load_config 同口径。带 BOM 的配置在这里读失败
-            # 会静默回落默认值（账号、版块、色板全丢），发帖阶段才发现就太晚了
-            with open(config_path, encoding="utf-8-sig") as f:
-                full_config = json.load(f)
-            mcbbs = full_config.get("mcbbs", {})
+    if isinstance(full_config, dict):
+        mcbbs = full_config.get("mcbbs") or {}
+        if isinstance(mcbbs, dict):
             for key in cfg:
                 if key in mcbbs and mcbbs[key]:
                     cfg[key] = mcbbs[key]
-            cfg["notify"] = full_config.get("notify") or {}
-            cfg["output"] = full_config.get("output") or {}
             # highlight 是带默认值的嵌套段，整体覆盖会把默认色板冲掉，单独合并
             cfg["highlight"] = _merge_highlight(mcbbs.get("highlight"))
-            # 登录重试参数在顶层 retry 段（与 retry.translation / retry.download 并列）
-            login_retry = (full_config.get("retry") or {}).get("login") or {}
-            for key in DEFAULT_LOGIN_RETRY:
-                value = login_retry.get(key)
-                if isinstance(value, int) and not isinstance(value, bool):
-                    cfg["login_retry"][key] = value
-        except Exception as e:
-            log_warning(f"[配置] 读取 mcbbs 配置失败: {e}")
+        cfg["notify"] = full_config.get("notify") or {}
+        cfg["output"] = full_config.get("output") or {}
+        # 登录重试参数在顶层 retry 段（与 retry.translation / retry.download 并列）
+        login_retry = (full_config.get("retry") or {}).get("login") or {}
+        for key in DEFAULT_LOGIN_RETRY:
+            value = login_retry.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                cfg["login_retry"][key] = value
 
     # 环境变量覆盖
     env_map = {
@@ -149,3 +139,20 @@ def load_poster_config(config_path: str = None) -> dict:
             cfg[cfg_key] = val
 
     return cfg
+
+
+def load_poster_config(config_path: str = None) -> dict:
+    """从统一 config.json 中提取 mcbbs 相关配置"""
+    if config_path is None:
+        config_path = os.path.join(CONFIG_DIR, "config.json")
+
+    full_config = None
+    if os.path.exists(config_path):
+        try:
+            # utf-8-sig：与 scraper.load_config 同口径。带 BOM 的配置在这里读失败
+            # 会静默回落默认值（账号、版块、色板全丢），发帖阶段才发现就太晚了
+            with open(config_path, encoding="utf-8-sig") as f:
+                full_config = json.load(f)
+        except Exception as e:
+            log_warning(f"[配置] 读取 mcbbs 配置失败: {e}")
+    return build_poster_config(full_config)

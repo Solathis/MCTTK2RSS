@@ -7,7 +7,7 @@ from html import unescape
 
 import requests
 
-from log_setup import log_debug
+from log_setup import log_debug, log_warning
 from mcbbs.config import LOGIN_TIMEOUT, UA
 from mcbbs.login import _login_debug_dir, _scrub_login_html
 from mcbbs.models import ForumThread, MyThread, ThreadProbe
@@ -160,6 +160,30 @@ def _parse_my_threads(html: str) -> list[MyThread]:
             forum_name=_normalize_title(forum_match.group(2)) if forum_match else "",
         ))
     return threads
+
+
+def find_thread_tid_by_title(poster, title: str, *, pages: int = 2) -> int | None:
+    """从「我的帖子」里按精确标题找唯一 tid；找不到或有多个候选都返回 None。
+
+    只接受标题完全一致且未被标删除线的帖子，拒绝「列表新增兜底」那种猜法：
+    猜错 tid 会把另一篇帖子的状态/链接当成这篇的。
+    """
+    target = _normalize_title(title)
+    if not target:
+        return None
+    try:
+        threads = poster.fetch_my_threads(pages=pages)
+    except (requests.RequestException, RuntimeError) as exc:
+        log_warning("[MCBBS] 读取「我的帖子」失败，无法按标题补帖子 ID: %s", exc)
+        return None
+    tids = {
+        item.tid for item in threads
+        if not item.recy and _normalize_title(item.title) == target
+    }
+    if len(tids) > 1:
+        log_warning("[MCBBS] 「我的帖子」里同标题有 %d 个候选，不猜帖子 ID: %s", len(tids), title)
+        return None
+    return next(iter(tids)) if tids else None
 
 
 def _forum_excluded(forum_name: str, forum_fid: int | None, exclude) -> str:

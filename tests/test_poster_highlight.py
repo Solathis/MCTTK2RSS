@@ -249,8 +249,13 @@ class TestHighlightRegistration:
         _post_news(_make_poster(session), tmp_path, "news_c", "某条时评",
                    message="[module_commentary_header]\n正文")
         assert not (tmp_path / ".mcbbs_threads.json").exists()
+        identity = json.loads((tmp_path / ".mcbbs_posts.json").read_text(encoding="utf-8"))
+        assert identity["news_c"]["title"] == "某条时评 [AI翻译]"
+        assert identity["news_c"]["base_url"] == BASE
+        assert identity["news_c"]["tid"] is None
+        assert identity["news_c"]["identity_confirmed"] is False
 
-    def test_disabled_highlight_writes_nothing(self, tmp_path):
+    def test_disabled_highlight_skips_thread_record_but_writes_identity(self, tmp_path):
         response = FakeResponse("<p>新主题需要审核，您的帖子通过审核后才能显示</p>")
         session = ScriptedSession([
             ("GET", "action=newthread", FakeResponse(NEWTHREAD_PAGE)),
@@ -259,6 +264,7 @@ class TestHighlightRegistration:
         _post_news(_make_poster(session, highlight={"enabled": False}), tmp_path,
                    "news_x", "Minecraft 26.4 快照 9")
         assert not (tmp_path / ".mcbbs_threads.json").exists()
+        assert (tmp_path / ".mcbbs_posts.json").is_file()
 
 
 class TestCredentials:

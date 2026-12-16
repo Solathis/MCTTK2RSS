@@ -8,6 +8,7 @@ import time
 from log_setup import log_info, log_warning
 from mcbbs.config import LOGIN_TIMEOUT, _merge_highlight, load_poster_config
 from mcbbs.highlight import HighlightMixin
+from mcbbs.identity import record_post_identity
 from mcbbs.login import LoginMixin, extract_formhash
 from mcbbs.models import PostResult
 from mcbbs.posting import (
@@ -273,6 +274,9 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
 
         result = self.post_thread(title, message,
                                   attachment_ids=attachment_ids, sortid=sortid)
+        # 通知所需的帖子身份与高亮开关无关，必须在补高亮登记之前独立落盘
+        record_post_identity(
+            news_dir, stem, title=title, base_url=self.base_url, result=result,
+        )
         self._register_highlight(stem, news_dir, result, module_type, title)
         return result.url
-

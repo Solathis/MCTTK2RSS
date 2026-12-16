@@ -3,12 +3,20 @@
 全程不联网：稿件列表用假发帖器，文件系统用 tmp_path。
 """
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
 
 import notify
 from bili import poster as bili_poster
+
+
+@pytest.fixture(autouse=True)
+def _no_real_mcbbs_credentials(monkeypatch):
+    """通知回查可能按标题补查 MCBBS tid；测试里一律不带真实账号，避免真登录。"""
+    monkeypatch.delenv("MCBBS_USERNAME", raising=False)
+    monkeypatch.delenv("MCBBS_PASSWORD", raising=False)
 
 
 def _config(tmp_path, **overrides):
@@ -53,6 +61,21 @@ def _pending(tmp_path):
     if not path.is_file():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _now():
+    return int(time.time())
+
+
+def _ledger(tmp_path):
+    path = tmp_path / ".notify_ledger.json"
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _platform(entry, name):
+    return entry["platforms"][name]
 
 
 class FakePoster:
@@ -187,11 +210,14 @@ class TestEnqueue:
         pending = _pending(tmp_path)
         assert set(pending) == {"news_a"}
         entry = pending["news_a"]
-        assert entry["title"] == "发布标题"
-        assert entry["summary"] == "摘要"
-        assert entry["cv_id"] == 123
-        assert entry["url"] == "https://www.bilibili.com/opus/999"
-        assert entry["submitted_at"] == 5000
+        assert entry["version"] == 2
+        assert "title" not in entry
+        bili = _platform(entry, "bili")
+        assert bili["title"] == "发布标题"
+        assert bili["summary"] == "摘要"
+        assert bili["cv_id"] == 123
+        assert bili["url"] == "https://www.bilibili.com/opus/999"
+        assert bili["submitted_at"] == 5000
         assert not (tmp_path / "notify").exists()
 
     def test_summary_snapshot_used_after_json_changed(self, tmp_path):
@@ -207,7 +233,7 @@ class TestEnqueue:
         assert notify.enqueue_bili_notification(
             config, "news_a", json_path, outcome, now=5000
         ) is True
-        assert _pending(tmp_path)["news_a"]["summary"] == "旧摘要"
+        assert _platform(_pending(tmp_path)["news_a"], "bili")["summary"] == "旧摘要"
 
     def test_summary_snapshot_respects_notify_limit(self, tmp_path):
         config = _config(tmp_path, summary_max_chars=3)
@@ -216,7 +242,7 @@ class TestEnqueue:
         assert notify.enqueue_bili_notification(
             config, "news_a", json_path, outcome, now=5000
         ) is True
-        assert _pending(tmp_path)["news_a"]["summary"] == "旧摘要"
+        assert _platform(_pending(tmp_path)["news_a"], "bili")["summary"] == "旧摘要"
 
     def test_summary_falls_back_to_body_when_translated_summary_missing(self, tmp_path):
         config = _config(tmp_path)
@@ -227,7 +253,7 @@ class TestEnqueue:
         assert notify.enqueue_bili_notification(
             config, "news_a", json_path, _outcome(title=""), now=1
         ) is True
-        entry = _pending(tmp_path)["news_a"]
+        entry = _platform(_pending(tmp_path)["news_a"], "bili")
         assert entry["title"] == "标题"
         assert entry["summary"] == "你好"
 
@@ -315,11 +341,12 @@ class TestEnqueue:
         ) is True
 
         entry = _pending(tmp_path)["news_a"]
-        assert entry["title"] == "Minecraft 26.4.1 候选版本 3 [AI翻译]"
-        assert entry["summary"] == "摘要"
-        assert entry["mcbbs_url"] == url
-        assert entry["mcbbs_posted"] is True
-        assert entry["submitted_at"] == 5000
+        mcbbs = _platform(entry, "mcbbs")
+        assert mcbbs["title"] == "Minecraft 26.4.1 候选版本 3 [AI翻译]"
+        assert mcbbs["summary"] == "摘要"
+        assert mcbbs["url"] == url
+        assert mcbbs["tid"] == 6969
+        assert mcbbs["submitted_at"] == 5000
         assert not (tmp_path / "notify").exists()
 
     def test_queue_lock_is_released_after_enqueue(self, tmp_path):
@@ -338,8 +365,9 @@ class TestEnqueue:
         ) is True
 
         entry = _pending(tmp_path)["news_a"]
-        assert entry["mcbbs_posted"] is True
-        assert entry["mcbbs_url"] == ""
+        mcbbs = _platform(entry, "mcbbs")
+        assert mcbbs["url"] == ""
+        assert mcbbs["tid"] is None
 
     def test_mcbbs_and_bili_same_stem_merge_both_urls(self, tmp_path):
         config = _config(tmp_path)
@@ -349,10 +377,11 @@ class TestEnqueue:
         notify.enqueue_bili_notification(config, "news_a", json_path, _outcome(), now=5001)
 
         entry = _pending(tmp_path)["news_a"]
-        assert entry["title"] == "发布标题"
-        assert entry["cv_id"] == 123
-        assert entry["url"] == "https://www.bilibili.com/opus/999"
-        assert entry["mcbbs_url"] == mcbbs_url
+        assert _platform(entry, "bili")["title"] == "发布标题"
+        assert _platform(entry, "bili")["cv_id"] == 123
+        assert _platform(entry, "bili")["url"] == "https://www.bilibili.com/opus/999"
+        assert _platform(entry, "mcbbs")["url"] == mcbbs_url
+        assert _platform(entry, "mcbbs")["title"] == "标题 [AI翻译]"
 
     def test_bili_then_mcbbs_merge_preserves_bili_fields(self, tmp_path):
         config = _config(tmp_path)
@@ -362,19 +391,19 @@ class TestEnqueue:
         notify.enqueue_mcbbs_notification(config, "news_a", json_path, mcbbs_url, now=5001)
 
         entry = _pending(tmp_path)["news_a"]
-        assert entry["title"] == "发布标题"
-        assert entry["cv_id"] == 123
-        assert entry["url"] == "https://www.bilibili.com/opus/999"
-        assert entry["mcbbs_url"] == mcbbs_url
+        assert _platform(entry, "bili")["title"] == "发布标题"
+        assert _platform(entry, "bili")["cv_id"] == 123
+        assert _platform(entry, "bili")["url"] == "https://www.bilibili.com/opus/999"
+        assert _platform(entry, "mcbbs")["url"] == mcbbs_url
 
 
 class TestRecheck:
     def _queue(self, tmp_path, **entry_overrides):
         config = _config(tmp_path)
         json_path = _write_article(tmp_path)
-        notify.enqueue_bili_notification(config, "news_a", json_path, _outcome(), now=5000)
+        notify.enqueue_bili_notification(config, "news_a", json_path, _outcome(), now=_now())
         pending = _pending(tmp_path)
-        pending["news_a"].update(entry_overrides)
+        pending["news_a"]["platforms"]["bili"].update(entry_overrides)
         (tmp_path / ".notify_pending.json").write_text(
             json.dumps(pending, ensure_ascii=False), encoding="utf-8"
         )
@@ -436,8 +465,16 @@ class TestRecheck:
         """回查等待列表期间同 stem 已被新投稿替换：不能交付旧稿，也不能覆盖新条目。"""
         config = self._queue(tmp_path)
         new_entry = {
-            "title": "新标题", "summary": "新摘要", "cv_id": 456,
-            "url": "https://www.bilibili.com/opus/456", "submitted_at": 6000,
+            "version": 2,
+            "instance": "new-instance",
+            "created_at": _now(),
+            "platforms": {
+                "bili": {
+                    "title": "新标题", "summary": "新摘要", "cv_id": 456,
+                    "url": "https://www.bilibili.com/opus/456",
+                    "submitted_at": _now(), "identity_confirmed": True,
+                },
+            },
         }
 
         def replace_entry():
@@ -462,8 +499,16 @@ class TestRecheck:
             ok = real_write(inbox_path, stem, text)
             queue = json.loads((tmp_path / ".notify_pending.json").read_text(encoding="utf-8"))
             queue["news_b"] = {
-                "title": "新标题", "summary": "", "cv_id": 2,
-                "url": "https://www.bilibili.com/opus/2", "submitted_at": 6000,
+                "version": 2,
+                "instance": "b-instance",
+                "created_at": _now(),
+                "platforms": {
+                    "bili": {
+                        "title": "新标题", "summary": "", "cv_id": 2,
+                        "url": "https://www.bilibili.com/opus/2",
+                        "submitted_at": _now(), "identity_confirmed": True,
+                    },
+                },
             }
             (tmp_path / ".notify_pending.json").write_text(
                 json.dumps(queue, ensure_ascii=False), encoding="utf-8"
@@ -572,16 +617,11 @@ class TestRecheck:
 
     def test_inbox_write_failure_keeps_pending(self, tmp_path, monkeypatch):
         config = self._queue(tmp_path)
-
-        def boom(*_args):
-            raise OSError("磁盘满")
-
-        monkeypatch.setattr(notify.os, "replace", boom)
+        monkeypatch.setattr(notify, "write_inbox", lambda *_args, **_kwargs: False)
         result = notify.recheck_pending(config, poster=FakePoster([_article(state=0)]))
         assert result["pending"] == 1
         assert set(_pending(tmp_path)) == {"news_a"}
-        inbox = tmp_path / "notify" / "inbox"
-        assert not any(path.name.endswith(".tmp") for path in inbox.iterdir())
+        assert not (tmp_path / "notify" / "inbox" / "news_a.txt").exists()
 
     def test_symlink_target_is_rejected(self, tmp_path, monkeypatch):
         inbox = tmp_path / "notify" / "inbox"
@@ -604,19 +644,14 @@ class TestRecheck:
 class TestRecheckMcbbs:
     URL = "https://www.mcbbs.co/thread-6969-1-1.html"
 
-    def _queue(self, tmp_path, *, bili=False, post_url=None, **entry_overrides):
+    def _queue(self, tmp_path, *, bili=False, post_url=None):
         config = _config(tmp_path)
         json_path = _write_article(tmp_path)
         notify.enqueue_mcbbs_notification(
-            config, "news_a", json_path, self.URL if post_url is None else post_url, now=5000
+            config, "news_a", json_path, self.URL if post_url is None else post_url, now=_now()
         )
         if bili:
-            notify.enqueue_bili_notification(config, "news_a", json_path, _outcome(), now=5001)
-        pending = _pending(tmp_path)
-        pending["news_a"].update(entry_overrides)
-        (tmp_path / ".notify_pending.json").write_text(
-            json.dumps(pending, ensure_ascii=False), encoding="utf-8"
-        )
+            notify.enqueue_bili_notification(config, "news_a", json_path, _outcome(), now=_now())
         return config
 
     def _probe(self, monkeypatch, visible, calls=None):
@@ -683,7 +718,7 @@ class TestRecheckMcbbs:
         assert result["queued"] == 1
         text = (tmp_path / "notify" / "inbox" / "news_a.txt").read_text(encoding="utf-8")
         assert text == (
-            "【幻翼块讯 更新】\n发布标题\n\n摘要\n\n"
+            "【幻翼块讯 更新】\n标题 [AI翻译]\n\n摘要\n\n"
             "bilibili.com/opus/999\n"
             "mcbbs.co/thread-6969-1-1.html"
         )
@@ -722,9 +757,8 @@ class TestRecheckMcbbs:
 
         assert result == {"checked": 1, "queued": 0, "pending": 1, "dropped": 0}
         entry = _pending(tmp_path)["news_a"]
-        assert entry["cv_id"] is None
-        assert entry["url"] == ""
-        assert entry["mcbbs_url"] == self.URL
+        assert "bili" not in entry["platforms"]
+        assert entry["platforms"]["mcbbs"]["url"] == self.URL
         assert not (tmp_path / "notify").exists()
 
     def test_bili_rejected_then_mcbbs_visible_pushes_mcbbs_only(self, tmp_path, monkeypatch):
@@ -741,10 +775,19 @@ class TestRecheckMcbbs:
         assert "mcbbs.co/thread-6969-1-1.html" in text
         assert "bilibili.com" not in text
 
-    def test_missing_thread_link_resolves_from_thread_records(self, tmp_path, monkeypatch):
+    def test_missing_thread_link_resolves_from_post_identity(self, tmp_path, monkeypatch):
         config = self._queue(tmp_path, post_url="(需审核)")
-        (tmp_path / ".mcbbs_threads.json").write_text(
-            json.dumps({"news_a": {"tid": 6969, "url": ""}}, ensure_ascii=False),
+        (tmp_path / ".mcbbs_posts.json").write_text(
+            json.dumps({
+                "news_a": {
+                    "title": "标题 [AI翻译]",
+                    "base_url": "https://www.mcbbs.co",
+                    "tid": 6969,
+                    "url": "https://www.mcbbs.co/thread-6969-1-1.html",
+                    "identity_confirmed": True,
+                    "posted_at": _now(),
+                },
+            }, ensure_ascii=False),
             encoding="utf-8",
         )
         calls = []
@@ -768,11 +811,59 @@ class TestRecheckMcbbs:
         assert calls == []
         assert not (tmp_path / "notify").exists()
 
+    def test_missing_thread_link_resolves_by_exact_title(self, tmp_path, monkeypatch):
+        config = self._queue(tmp_path, post_url="(需审核)")
+        calls = []
+        self._probe(monkeypatch, True, calls)
+
+        class FakeMcbbsPoster:
+            def fetch_my_threads(self, pages=2):
+                return [
+                    SimpleNamespace(tid=6969, title="标题 [AI翻译]", recy=False),
+                    SimpleNamespace(tid=7000, title="另一篇帖子 [AI翻译]", recy=False),
+                ]
+
+        result = notify.recheck_pending(config, mcbbs_poster=FakeMcbbsPoster())
+
+        assert result["queued"] == 1
+        assert calls == [("https://www.mcbbs.co", 6969)]
+
+    def test_ambiguous_title_does_not_claim_tid(self, tmp_path, monkeypatch):
+        config = self._queue(tmp_path, post_url="(需审核)")
+        calls = []
+        self._probe(monkeypatch, True, calls)
+
+        class FakeMcbbsPoster:
+            def fetch_my_threads(self, pages=2):
+                return [
+                    SimpleNamespace(tid=6969, title="标题 [AI翻译]", recy=False),
+                    SimpleNamespace(tid=6970, title="标题 [AI翻译]", recy=False),
+                ]
+
+        result = notify.recheck_pending(config, mcbbs_poster=FakeMcbbsPoster())
+
+        assert result["pending"] == 1
+        assert calls == []
+
+    def test_different_title_does_not_claim_tid(self, tmp_path, monkeypatch):
+        config = self._queue(tmp_path, post_url="(需审核)")
+        calls = []
+        self._probe(monkeypatch, True, calls)
+
+        class FakeMcbbsPoster:
+            def fetch_my_threads(self, pages=2):
+                return [SimpleNamespace(tid=6969, title="完全不同的标题", recy=False)]
+
+        result = notify.recheck_pending(config, mcbbs_poster=FakeMcbbsPoster())
+
+        assert result["pending"] == 1
+        assert calls == []
+
     def test_probe_uses_post_url_host_over_config(self, tmp_path, monkeypatch):
         config = _config(tmp_path)
         json_path = _write_article(tmp_path)
         url = "https://alternate.example/thread-6969-1-1.html"
-        notify.enqueue_mcbbs_notification(config, "news_a", json_path, url, now=5000)
+        notify.enqueue_mcbbs_notification(config, "news_a", json_path, url, now=_now())
         calls = []
         self._probe(monkeypatch, True, calls)
 
@@ -785,7 +876,7 @@ class TestRecheckMcbbs:
         config = _config(tmp_path)
         json_path = _write_article(tmp_path)
         url = "https://forum.example/bbs/thread-6969-1-1.html"
-        notify.enqueue_mcbbs_notification(config, "news_a", json_path, url, now=5000)
+        notify.enqueue_mcbbs_notification(config, "news_a", json_path, url, now=_now())
         calls = []
         self._probe(monkeypatch, True, calls)
 
@@ -801,13 +892,13 @@ class TestRecheckMcbbs:
             notify.enqueue_mcbbs_notification(
                 config, stem, json_path,
                 f"https://www.mcbbs.co/thread-{7000 + index}-1-1.html",
-                now=5000,
+                now=_now(),
             )
         calls = []
         self._probe(monkeypatch, False, calls)
-        values = iter([0.0, 5.0, 11.0, 11.0, 11.0])
+        values = iter([0.0, 0.0, 0.0, 5.0, 11.0, 11.0, 11.0])
         monkeypatch.setattr(notify, "_MCBBS_PROBE_BUDGET_SECONDS", 10.0)
-        monkeypatch.setattr(notify.time, "monotonic", lambda: next(values))
+        monkeypatch.setattr(notify.time, "monotonic", lambda: next(values, 11.0))
 
         result = notify.recheck_pending(config)
 
@@ -820,10 +911,18 @@ class TestRecheckMcbbs:
         json_path = _write_article(tmp_path)
         notify.enqueue_mcbbs_notification(
             config, "news_a", json_path, "(需审核)",
-            base_url="https://alternate.example", now=5000,
+            base_url="https://alternate.example", now=_now(),
         )
-        (tmp_path / ".mcbbs_threads.json").write_text(
-            json.dumps({"news_a": {"tid": 6969, "url": ""}}, ensure_ascii=False),
+        (tmp_path / ".mcbbs_posts.json").write_text(
+            json.dumps({
+                "news_a": {
+                    "title": "标题 [AI翻译]",
+                    "base_url": "https://alternate.example",
+                    "tid": 6969,
+                    "url": "",
+                    "posted_at": _now(),
+                },
+            }, ensure_ascii=False),
             encoding="utf-8",
         )
         calls = []
@@ -834,7 +933,7 @@ class TestRecheckMcbbs:
         assert result["queued"] == 1
         assert calls == [("https://alternate.example", 6969)]
 
-    def test_inferred_tid_from_list_fallback_is_not_used(self, tmp_path, monkeypatch):
+    def test_highlight_thread_records_are_not_used_for_notify(self, tmp_path, monkeypatch):
         config = self._queue(tmp_path, post_url="(需审核)")
         (tmp_path / ".mcbbs_threads.json").write_text(
             json.dumps({
@@ -873,13 +972,14 @@ class TestRecheckMcbbs:
 
 
 class TestMainRecheckHook:
-    def test_recheck_skipped_without_pending(self, tmp_path, monkeypatch):
+    def test_recheck_runs_without_pending_to_seed_baseline(self, tmp_path, monkeypatch):
         import main
 
         calls = []
         monkeypatch.setattr(notify, "recheck_pending", lambda config: calls.append(config))
-        main._run_notify_recheck(_config(tmp_path))
-        assert calls == []
+        config = _config(tmp_path)
+        main._run_notify_recheck(config)
+        assert calls == [config]
 
     def test_recheck_called_with_pending(self, tmp_path, monkeypatch):
         import main
@@ -1048,12 +1148,14 @@ class TestStandalonePosterNotify:
     def test_standalone_poster_skips_when_notify_disabled(self, tmp_path, monkeypatch):
         import mcbbs.cli as poster_cli
 
-        def should_not_run(*_args, **_kwargs):
-            raise AssertionError("通知未启用时不该登记")
-
-        monkeypatch.setattr(notify, "enqueue_mcbbs_notification", should_not_run)
+        calls = []
+        monkeypatch.setattr(
+            notify, "enqueue_mcbbs_notification",
+            lambda *args, **kwargs: calls.append((args, kwargs)) or False,
+        )
         poster_cli._enqueue_notify_after_post(
             {"base_url": "https://www.mcbbs.co", "notify": {"enabled": False}},
             "news_a", str(tmp_path / "news_a.json"),
             "https://www.mcbbs.co/thread-6969-1-1.html", str(tmp_path),
         )
+        assert len(calls) == 1

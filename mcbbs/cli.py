@@ -28,8 +28,6 @@ from utils import (
 def _enqueue_notify_after_post(config: dict, stem: str, json_path: str, url: str,
                                news_dir: str) -> None:
     """独立 poster.py CLI 发帖成功后补登群推送；失败只告警，不影响已成功的发帖。"""
-    if not (config.get("notify") or {}).get("enabled"):
-        return
     try:
         from notify import enqueue_mcbbs_notification
 
@@ -330,6 +328,16 @@ def main():
     except Exception as e:
         log_error(f"[!] 登录失败: {e}")
         sys.exit(1)
+
+    # 通知账本的基线必须在发帖之前建立，否则新发的文章会被当成历史文章忽略
+    if (config.get("notify") or {}).get("enabled"):
+        from notify import ensure_baseline
+
+        ensure_baseline({
+            "notify": config.get("notify") or {},
+            "output": {**(config.get("output") or {}), "save_dir": news_dir},
+            "mcbbs": {"base_url": config.get("base_url") or ""},
+        })
 
     success = 0
     failed = 0

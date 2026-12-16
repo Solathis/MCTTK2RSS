@@ -293,6 +293,14 @@ class TestSampleConfig:
         assert "notify" in data, "config.sample.json 必须包含 notify 段"
         assert data["notify"] == DEFAULT_CONFIG["notify"], "模板与 DEFAULT_CONFIG 的 notify 默认值必须一致"
 
+    def test_sample_values_match_default_config(self):
+        """模板与代码默认值逐项一致（模板可多一个 _comment 说明字段）。"""
+        from mcttk.core.config import DEFAULT_CONFIG
+
+        data = json.loads(SAMPLE_PATH.read_text(encoding="utf-8"))
+        data.pop("_comment", None)
+        assert data == DEFAULT_CONFIG
+
     def test_sample_ships_with_tls_verification_on(self):
         """模板默认开着校验：关掉它等于把带 API key 的请求暴露给中间人。"""
         data = json.loads(SAMPLE_PATH.read_text(encoding="utf-8"))

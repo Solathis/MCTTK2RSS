@@ -143,9 +143,12 @@ def main():
             "  python main.py --post-only        # 只发布已翻译的文件\n"
         )
     )
-    parser.add_argument("--dry-run", action="store_true", help="仅检测新新闻，不实际处理")
-    parser.add_argument("--scrape-only", action="store_true", help="只爬取+翻译+转换，不发布")
-    parser.add_argument("--post-only", action="store_true", help="只发布 output 目录中未发布的文件")
+    # 三个运行模式互斥：尤其是 --dry-run 不能被 --post-only 的分支抢先执行，
+    # 否则用户以为在预演，实际会登录并发帖/投稿。组合错误时直接在解析阶段退出。
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--dry-run", action="store_true", help="仅检测新新闻，不实际处理")
+    mode_group.add_argument("--scrape-only", action="store_true", help="只爬取+翻译+转换，不发布")
+    mode_group.add_argument("--post-only", action="store_true", help="只发布 output 目录中未发布的文件")
     parser.add_argument("--no-image", action="store_true", help="发布时跳过图片上传（MCBBS）")
     parser.add_argument("--no-json", action="store_true", help="发布时跳过 JSON 附件上传（MCBBS）")
     parser.add_argument(

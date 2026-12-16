@@ -10,6 +10,7 @@ from mcttk.core.utils import load_posted, load_thread_records, save_posted, thre
 from mcttk.publish.mcbbs.forum import find_new_thread_tid_by_title
 from mcttk.publish.mcbbs.identity import (
     TID_SOURCE_LOOKUP,
+    PostIdentityLoadError,
     load_post_identities,
     load_unknown_post_identities,
     post_identity_path,
@@ -45,17 +46,23 @@ def _has_unposted_mcbbs(config: dict) -> bool:
     if not (config.get("mcbbs") or {}).get("enabled", False):
         return False
     save_dir = config["output"]["save_dir"]
-    if _pending_mcbbs_unknowns(save_dir):
+    try:
+        unknowns = _pending_mcbbs_unknowns(save_dir)
+    except PostIdentityLoadError as e:
+        # 进入发布入口时再明确中止；这里不能当成「没有待办」直接跳过
+        log_error("[发布] %s", e)
+        return True
+    if unknowns:
         return True
     if not _backfill_enabled(config):
         return False
     posted = load_posted(os.path.join(save_dir, ".posted.json"))
-    return bool(_collect_unposted(save_dir, posted, set(_pending_mcbbs_unknowns(save_dir))))
+    return bool(_collect_unposted(save_dir, posted, set(unknowns)))
 
 
 def _pending_mcbbs_unknowns(save_dir: str) -> dict:
     """发帖结果不明、等待「我的帖子」精确回查的 stem。"""
-    return load_unknown_post_identities(post_identity_path(save_dir))
+    return load_unknown_post_identities(post_identity_path(save_dir), strict=True)
 
 
 def _resolve_mcbbs_unknowns(poster, save_dir: str, config: dict, posted: set,
@@ -205,7 +212,11 @@ def run_post(processed: list, config: dict, no_image: bool = False, no_json: boo
     poster_state_file = os.path.join(save_dir, ".posted.json")
     posted = load_posted(poster_state_file)
     _recover_unrecorded_posts(save_dir, poster_state_file, posted)
-    unknown_stems = set(_pending_mcbbs_unknowns(save_dir))
+    try:
+        unknown_stems = set(_pending_mcbbs_unknowns(save_dir))
+    except PostIdentityLoadError as e:
+        log_error("[发布] %s，本轮不发布", e)
+        return result
 
     queue = _build_publish_queue(processed, save_dir, posted, config, exclude=unknown_stems)
     pending_highlights = _pending_highlights(save_dir)
@@ -283,7 +294,11 @@ def run_post_only(config: dict, config_path: str | None = None, no_image: bool =
 
     save_dir = config["output"]["save_dir"]
 
-    unknown_stems = set(_pending_mcbbs_unknowns(save_dir))
+    try:
+        unknown_stems = set(_pending_mcbbs_unknowns(save_dir))
+    except PostIdentityLoadError as e:
+        log_error("[发布] %s，本轮不发布", e)
+        return result
     all_news = _collect_unposted(save_dir, set(), unknown_stems)
     pending_highlights = _pending_highlights(save_dir)
 

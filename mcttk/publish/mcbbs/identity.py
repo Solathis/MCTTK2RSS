@@ -5,6 +5,7 @@
 必须独立持久化，否则高亮关闭时通知会永远补不出链接。
 """
 
+import contextlib
 import json
 import os
 import time
@@ -19,21 +20,40 @@ POST_STATE_POSTED = "posted"
 POST_STATE_UNKNOWN = "unknown"
 
 
+class PostIdentityLoadError(ValueError):
+    """帖子身份记录读取/格式错误；发布决策必须中止，不能当成空记录。"""
+
+
 def post_identity_path(save_dir: str) -> str:
     """通知专用 MCBBS 帖子身份文件路径（与高亮记录分开）。"""
     return os.path.join(save_dir, POST_IDENTITY_NAME)
 
 
-def load_post_identities(path: str) -> dict:
-    """读取帖子身份记录；文件缺失或损坏返回空 dict（通知按「没有可信身份」处理）。"""
+def load_post_identities(path: str, *, strict: bool = False) -> dict:
+    """读取帖子身份记录。
+
+    默认对损坏文件返回空 dict（通知按「没有可信身份」处理）；发布决策使用
+    `strict=True`：只有文件不存在才返回空，存在但读不了/格式错时抛错，避免把
+    unknown 记录当成不存在而重新发帖。
+    """
+    if not os.path.exists(path):
+        return {}
     if not os.path.isfile(path):
+        if strict:
+            raise PostIdentityLoadError(f"帖子身份记录不是普通文件: {path}")
         return {}
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+        if strict:
+            raise PostIdentityLoadError(f"读取帖子身份记录失败: {path}（{e}）") from e
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        if strict:
+            raise PostIdentityLoadError(f"帖子身份记录格式错误（应为对象）: {path}")
+        return {}
+    return data
 
 
 def save_post_identities(path: str, records: dict) -> None:
@@ -61,7 +81,11 @@ def record_post_identity(save_dir: str, stem: str, *, title: str, base_url: str,
         "last_error": "",
     }
     path = post_identity_path(save_dir)
-    records = load_post_identities(path)
+    try:
+        records = load_post_identities(path, strict=True)
+    except PostIdentityLoadError:
+        log_warning("[MCBBS] 帖子身份记录读取失败，无法登记已发布身份: %s", path, exc_info=True)
+        return False
     records[stem] = record
     try:
         save_post_identities(path, records)
@@ -94,7 +118,11 @@ def record_unknown_post_identity(save_dir: str, stem: str, *, title: str, base_u
         "existing_tids": sorted(existing_tids) if existing_tids is not None else None,
     }
     path = post_identity_path(save_dir)
-    records = load_post_identities(path)
+    try:
+        records = load_post_identities(path, strict=True)
+    except PostIdentityLoadError:
+        log_warning("[MCBBS] 帖子身份记录读取失败，无法登记未知结果: %s", path, exc_info=True)
+        return False
     records[stem] = record
     try:
         save_post_identities(path, records)
@@ -104,9 +132,36 @@ def record_unknown_post_identity(save_dir: str, stem: str, *, title: str, base_u
     return True
 
 
-def load_unknown_post_identities(path: str) -> dict:
+def clear_unknown_post_identity(save_dir: str, stem: str) -> bool:
+    """明确失败（确定没有建帖）后清除本次预置的 unknown 记录。
+
+    读取或写盘失败时保留原记录：宁可多拦一轮，也不能在状态不明时放行重发。
+    """
+    path = post_identity_path(save_dir)
+    try:
+        records = load_post_identities(path, strict=True)
+    except PostIdentityLoadError:
+        log_warning("[MCBBS] 帖子身份记录读取失败，保留预置结果: %s", path, exc_info=True)
+        return False
+    record = records.get(stem)
+    if not isinstance(record, dict) or record.get("state") != POST_STATE_UNKNOWN:
+        return True
+    records.pop(stem)
+    try:
+        if records:
+            save_post_identities(path, records)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+    except OSError:
+        log_warning("[MCBBS] 清除预置 unknown 记录失败，保留该记录: %s", path, exc_info=True)
+        return False
+    return True
+
+
+def load_unknown_post_identities(path: str, *, strict: bool = False) -> dict:
     """读取仍待回查的未知结果记录。"""
-    records = load_post_identities(path)
+    records = load_post_identities(path, strict=strict)
     return {
         stem: record for stem, record in records.items()
         if isinstance(record, dict) and record.get("state") == POST_STATE_UNKNOWN

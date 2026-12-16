@@ -8,7 +8,9 @@ import pytest
 import mcttk.pipeline.mcbbs as main
 import mcttk.publish.mcbbs as mcbbs
 from mcttk.publish.mcbbs.identity import (
+    PostIdentityLoadError,
     load_post_identities,
+    load_unknown_post_identities,
     post_identity_path,
     record_unknown_post_identity,
 )
@@ -246,6 +248,47 @@ class TestUnknownPostRecovery:
 
         assert FakePoster.instances == []
         assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == ["news_x"]
+
+
+class TestIdentityLedgerIntegrity:
+    def test_strict_read_rejects_corrupt_file_without_overwriting(self, tmp_path):
+        path = tmp_path / ".mcbbs_posts.json"
+        path.write_text("{broken", encoding="utf-8")
+
+        assert load_post_identities(str(path)) == {}
+        with pytest.raises(PostIdentityLoadError):
+            load_post_identities(str(path), strict=True)
+        with pytest.raises(PostIdentityLoadError):
+            load_unknown_post_identities(str(path), strict=True)
+        assert record_unknown_post_identity(
+            str(tmp_path), "news_x", title="标题",
+            base_url="https://www.mcbbs.co", error="发帖结果不明",
+        ) is False
+        assert path.read_text(encoding="utf-8") == "{broken"
+
+    def test_run_post_aborts_on_corrupt_identity(self, env):
+        tmp_path, config = env
+        new_txt, new_json = _seed(tmp_path, "news_x")
+        path = tmp_path / ".mcbbs_posts.json"
+        path.write_text("{broken", encoding="utf-8")
+
+        result = main.run_post([("news_x", new_txt, new_json)], config)
+
+        assert result["success"] == 0
+        assert FakePoster.instances == []
+        assert path.read_text(encoding="utf-8") == "{broken"
+
+    def test_run_post_only_aborts_on_corrupt_identity(self, env):
+        tmp_path, config = env
+        _seed(tmp_path, "news_x")
+        path = tmp_path / ".mcbbs_posts.json"
+        path.write_text("{broken", encoding="utf-8")
+
+        result = main.run_post_only(config)
+
+        assert result["success"] == 0
+        assert FakePoster.instances == []
+        assert path.read_text(encoding="utf-8") == "{broken"
 
 
 class TestPostedStateCreation:

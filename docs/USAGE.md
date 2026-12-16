@@ -1195,7 +1195,9 @@ git diff --cached --quiet || {
   要真补投就用 `--post-only --bili-backfill`。删除 `output/.mcbbs_threads.json` 只是丢掉
   高亮的追踪记录（已发出去的帖子不受影响），但发帖后还没补上高亮的帖子就找不回来了
 - `output/.bili_failures.json` 记录运行期投稿失败/未知状态，`output/.mcbbs_posts.json` 里的
-  `unknown` 记录用于阻止结果不明时自动重发；手工删除它们前先到平台核对稿件是否已经生成
+  `unknown` 记录用于阻止结果不明时自动重发；手工删除它们前先到平台核对稿件是否已经生成。
+  两个文件存在但损坏、不可读或格式不对时，相应平台本轮发布直接中止并保留原文件，
+  不会按空记录继续。
 - **状态文件不入库**：`.state.json` / `.posted.json` / `.posted_bili.json` /
   `.bili_failures.json` /
   `.mcbbs_threads.json` / `.mcbbs_posts.json` / `.bili_posts.json` /

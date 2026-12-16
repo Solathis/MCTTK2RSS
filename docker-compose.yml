@@ -2,7 +2,12 @@ version: '3.8'
 
 services:
   mcttk:
-    build: .
+    build:
+      context: .
+      args:
+        MCTTK_UID: ${MCTTK_UID:-1000}
+        MCTTK_GID: ${MCTTK_GID:-1000}
+    user: "${MCTTK_UID:-1000}:${MCTTK_GID:-1000}"
     container_name: mcttk-scraper
     restart: unless-stopped
     volumes:

@@ -18,3 +18,17 @@ class TestCiInstall:
 
         assert "MCTTK_LOG_CONSOLE=" in text
         assert "MCTTK_LOG_CAPTURE=" in text
+
+    def test_container_runs_non_root_and_base_image_is_pinned(self):
+        dockerfile = (Path(PROJECT_ROOT) / "Dockerfile").read_text(encoding="utf-8")
+        compose = (Path(PROJECT_ROOT) / "docker-compose.yml").read_text(encoding="utf-8")
+
+        assert "@sha256:" in dockerfile
+        assert "USER mcttk" in dockerfile
+        assert 'user: "${MCTTK_UID:-1000}:${MCTTK_GID:-1000}"' in compose
+
+    def test_git_dockerfile_accepts_pinned_ref(self):
+        text = (Path(PROJECT_ROOT) / "Dockerfile.git").read_text(encoding="utf-8")
+
+        assert "ARG MCTTK_REF" in text
+        assert '@sha256:' in text

@@ -5,7 +5,7 @@
 | 文件 | 代码来源 | 适用场景 |
 |---|---|---|
 | `Dockerfile` | `COPY` 本地文件 | 本地开发调试、打包当前工作目录 |
-| `Dockerfile.git` | 构建时从 GitHub `docker` 分支 `git clone` | 服务器部署，无需上传代码 |
+| `Dockerfile.git` | 构建时从 GitHub 拉取代码（`MCTTK_REF`，默认 `main`） | 服务器部署，无需上传代码 |
 
 两者运行的都是 `python -m mcttk.scheduler`（默认每小时执行一次 `main.py`），功能完全相同。
 
@@ -35,6 +35,10 @@ cp .env.sample .env
 docker-compose up -d
 ```
 
+容器默认以 UID/GID `1000` 的非 root 用户运行。Linux 宿主机上如果 `output/`、`logs/` 属于别的用户，
+先 `sudo chown -R 1000:1000 output logs`，或构建时传入同样的 `MCTTK_UID` / `MCTTK_GID` 并在 compose
+环境里保持一致（Windows Docker Desktop 通常无需处理）。
+
 ### 手动 docker build
 
 ```bash
@@ -59,7 +63,7 @@ docker run -d \
 适合在服务器上部署，只需要这一个文件，构建时自动从 GitHub 拉取代码。
 
 ```bash
-docker build -f Dockerfile.git -t mcttk .
+docker build -f Dockerfile.git -t mcttk .   # 可用 --build-arg MCTTK_REF=<提交SHA> 固定代码版本
 docker run -d \
   --name mcttk-scraper \
   --restart unless-stopped \
@@ -73,7 +77,7 @@ docker run -d \
   mcttk
 ```
 
-> 注意：`Dockerfile.git` 拉取的是 `docker` 分支的代码，与 `main` 分支可能存在差异。
+> 注意：`Dockerfile.git` 默认拉取 `main`；生产构建建议用 `--build-arg MCTTK_REF=<提交SHA>` 固定版本。
 
 ---
 

@@ -1012,7 +1012,7 @@ class TestMainRecheckHook:
 
 class TestMcbbsNotifyHook:
     def test_run_post_enqueues_mcbbs_notification(self, tmp_path, monkeypatch):
-        import mcttk.cli as main
+        import mcttk.pipeline.mcbbs as main
         import mcttk.publish.mcbbs as poster_module
 
         url = "https://www.mcbbs.co/thread-6969-1-1.html"
@@ -1059,7 +1059,7 @@ class TestMcbbsNotifyHook:
         assert notifications == [("news_a", str(json_path), url)]
 
     def test_notify_failure_does_not_raise_from_post_hook(self, tmp_path, monkeypatch):
-        import mcttk.cli as main
+        import mcttk.pipeline.mcbbs as main
 
         def boom(*_args):
             raise RuntimeError("通知异常")
@@ -1070,7 +1070,7 @@ class TestMcbbsNotifyHook:
         main._enqueue_mcbbs_notification(config, "news_a", str(tmp_path / "news_a.json"), "https://x")
 
     def test_run_post_only_enqueues_mcbbs_notification(self, tmp_path, monkeypatch):
-        import mcttk.cli as main
+        import mcttk.pipeline.mcbbs as main
         import mcttk.publish.mcbbs as poster_module
 
         url = "https://www.mcbbs.co/thread-6969-1-1.html"

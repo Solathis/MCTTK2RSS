@@ -5,7 +5,7 @@ import time
 import pytest
 import requests
 
-import mcttk.cli as main
+import mcttk.pipeline.mcbbs as main
 import mcttk.publish.mcbbs as mcbbs
 import mcttk.publish.mcbbs.config as mcbbs_config
 import mcttk.publish.mcbbs.forum as mcbbs_forum

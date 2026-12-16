@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-import mcttk.cli as main
+import mcttk.pipeline.mcbbs as main
 import mcttk.publish.mcbbs as mcbbs
 
 

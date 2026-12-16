@@ -66,7 +66,11 @@ MCTTK/
 ├── mcttk/                     # 项目代码包
 │   ├── __init__.py
 │   ├── __main__.py            # python -m mcttk
-│   ├── cli.py                 # 编排器与 CLI
+│   ├── cli.py                 # CLI 入口、运行日志与配置摘要
+│   ├── pipeline/              # 应用层流程编排
+│   │   ├── scrape.py          # 抓取、翻译、转换与保存
+│   │   ├── mcbbs.py           # MCBBS 发帖流程
+│   │   └── bili.py            # B站专栏正文、投稿与补发
 │   ├── scheduler.py           # 定时调度器（默认每小时运行一次）
 │   ├── notify/                # pushrelay 通知
 │   │   ├── config.py          # 开关、目录与摘要配置
@@ -198,7 +202,7 @@ MCTTK/
 
 - 全部代码收在 `mcttk/` 包里，根目录只留 `main.py` 入口；按领域分为 `core/`（日志与工具）、
 `news/`（抓取与转换）、`publish/`（MCBBS / B站）、`notify/`（通知）与 `tools/`（辅助脚本）。
-- 依赖方向单一：`cli` → `news` / `publish` / `notify` → `core`。反向导入（例如 `news` 里
+- 依赖方向单一：`cli` → `pipeline` → `news` / `publish` / `notify` → `core`。反向导入（例如 `news` 里
   import `cli`）一律禁止。
 - 新增公共逻辑先看 `mcttk/core/utils.py` 是否已有；同一段逻辑出现第二次就抽出去。
 - 不为单个调用点造抽象：没有第二个使用者的"预留扩展点"不进代码。
@@ -277,6 +281,12 @@ MCTTK/
 - 修 bug 时先补一个能复现它的测试，再改代码。
 
 ## 代码地图：模块说明
+
+### mcttk/pipeline/
+
+- `scrape.py` — `run_scrape` 及来源筛选、状态文件、单篇处理
+- `mcbbs.py` — `run_post` / `run_post_only` 及补发队列、待补高亮
+- `bili.py` — B站正文产物选择、`run_post_bili` / `run_post_only_bili`
 
 ### mcttk/core/utils.py
 

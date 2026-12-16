@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-import mcttk.cli as main
+import mcttk.pipeline.bili as main
 from mcttk.publish.bili import poster as bili_poster
 
 DRAFT = {

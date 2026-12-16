@@ -5,7 +5,7 @@ URL 都会进入 .state.json 的 posted_urls，导致该文章再也不会被重
 """
 import json
 
-import mcttk.cli as main
+import mcttk.pipeline.scrape as main
 
 URL = "https://example.com/a"
 

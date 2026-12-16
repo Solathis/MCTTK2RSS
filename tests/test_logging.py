@@ -13,8 +13,9 @@ from datetime import datetime, timedelta
 
 import pytest
 
-import mcttk.cli as main
 import mcttk.core.log_setup as log_setup
+import mcttk.pipeline.mcbbs as post_pipeline
+import mcttk.pipeline.scrape as scrape_pipeline
 import mcttk.publish.mcbbs as mcbbs
 
 
@@ -139,15 +140,15 @@ class TestRunSummary:
         )
         url = "https://example.com/news-1"
         monkeypatch.setattr(
-            main, "_fetch_all_news",
+            scrape_pipeline, "_fetch_all_news",
             lambda config: [{"url": url, "title": "示例新闻", "_source": "minecraft_api"}],
         )
         monkeypatch.setattr(
-            main, "_process_single_article", lambda *a, **k: ("stem", "s.txt", "s.json")
+            scrape_pipeline, "_process_single_article", lambda *a, **k: ("stem", "s.txt", "s.json")
         )
 
         stats = {}
-        processed = main.run_scrape(_scrape_config(tmp_path), str(_seed_state(tmp_path)), stats=stats)
+        processed = scrape_pipeline.run_scrape(_scrape_config(tmp_path), str(_seed_state(tmp_path)), stats=stats)
 
         assert processed == [("stem", "s.txt", "s.json")]
         assert stats == {"found": 1, "new": 1, "processed": 1}
@@ -162,12 +163,12 @@ class TestRunSummary:
             log_dir=str(log_dir), console_output=False, capture_streams=False
         )
         monkeypatch.setattr(
-            main, "_fetch_all_news",
+            scrape_pipeline, "_fetch_all_news",
             lambda config: [{"url": "https://example.com/x", "title": "x", "_source": "minecraft_api"}],
         )
-        monkeypatch.setattr(main, "_process_single_article", lambda *a, **k: None)
+        monkeypatch.setattr(scrape_pipeline, "_process_single_article", lambda *a, **k: None)
 
-        main.run_scrape(_scrape_config(tmp_path), str(_seed_state(tmp_path)))
+        scrape_pipeline.run_scrape(_scrape_config(tmp_path), str(_seed_state(tmp_path)))
 
         assert "处理失败（第 1/2 次），下次运行将重试" in _today_log(log_dir)
 
@@ -191,15 +192,15 @@ class TestRunSummary:
             mcbbs, "load_poster_config",
             lambda path=None: {"base_url": "https://www.mcbbs.co", "forum_fid": 45},
         )
-        monkeypatch.setattr(main, "load_posted", lambda path: set())
-        monkeypatch.setattr(main, "save_posted", lambda path, posted: None)
-        monkeypatch.setattr(main.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(post_pipeline, "load_posted", lambda path: set())
+        monkeypatch.setattr(post_pipeline, "save_posted", lambda path, posted: None)
+        monkeypatch.setattr(post_pipeline.time, "sleep", lambda *_: None)
 
         config = {
             "output": {"save_dir": str(tmp_path)},
             "mcbbs": {"enabled": True},
         }
-        result = main.run_post([("stem", "s.txt", "s.json")], config)
+        result = post_pipeline.run_post([("stem", "s.txt", "s.json")], config)
 
         assert result == {
             "success": 1, "failed": 0,

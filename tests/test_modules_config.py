@@ -80,7 +80,7 @@ class TestModulesConfig:
 class TestLoadModulesConfig:
     def test_bom_does_not_break_loading(self, tmp_path, monkeypatch):
         """Windows 编辑器另存的 UTF-8 带 BOM，不能让读取直接抛错、整篇转换中断。"""
-        import mcttk.cli as main
+        import mcttk.core.config as main
 
         path = tmp_path / "modules_config.json"
         path.write_text(json.dumps({"default_modules": []}), encoding="utf-8-sig")

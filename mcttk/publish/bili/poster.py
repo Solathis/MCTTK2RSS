@@ -153,6 +153,10 @@ class BiliError(RuntimeError):
     """B站接口返回业务错误或响应不可解析。message 里保留原始 code，便于对照文档排查。"""
 
 
+class BiliUnknownResult(BiliError):
+    """请求可能已到达服务端但结果无法确认（传输异常 / 5xx / 成功但缺关键 ID）。"""
+
+
 # ── 配置与凭据 ───────────────────────────────────────
 
 def load_bili_config(config_path: str = None) -> dict:
@@ -436,6 +440,9 @@ def decode_json(resp, action: str) -> dict:
     """校验 HTTP 状态与 JSON 结构；412 单独给一句能操作的话。"""
     if resp.status_code == 412:
         raise BiliError(f"{action} 被风控拦截（HTTP 412），本次不重试")
+    if resp.status_code >= 500 or resp.status_code == 408:
+        # 服务端可能已经处理了请求（例如草稿已建好），只是响应失败
+        raise BiliUnknownResult(f"{action} 服务端错误: HTTP {resp.status_code}")
     if resp.status_code >= 400:
         raise BiliError(f"{action} 失败: HTTP {resp.status_code}")
     try:
@@ -763,6 +770,8 @@ class BilibiliPoster:
             payload = self._article_payload(title, content, category_id, summary, cover_url)
             try:
                 data = self._post_form(DRAFT_URL, payload, "保存草稿")
+            except BiliUnknownResult:
+                raise
             except BiliError as e:
                 last_error = e
                 text = str(e)
@@ -772,7 +781,7 @@ class BilibiliPoster:
                 continue
             aid = (data.get("data") or {}).get("aid")
             if not aid:
-                raise BiliError("保存草稿成功但没有返回 aid")
+                raise BiliUnknownResult("保存草稿成功但没有返回 aid")
             log_info("[B站] ✓ 草稿已保存: aid=%s（分区 %s）", aid, category_id)
             return {"aid": int(aid), "category_id": category_id, "payload": payload}
         raise last_error or BiliError("没有可用的投稿分区")
@@ -944,7 +953,11 @@ class BilibiliPoster:
         except (BiliError, requests.RequestException) as e:
             # 草稿接口也可能超时：草稿或许已经建好，重投前先看一眼草稿箱
             result["error"] = str(e)
-            log_warning("[B站] 存草稿失败: %s", e)
+            if isinstance(e, (BiliUnknownResult, requests.RequestException)):
+                result["unknown"] = True
+                log_warning("[B站] 存草稿结果不明（草稿可能已创建，不自动重投）: %s", e)
+            else:
+                log_warning("[B站] 存草稿失败: %s", e)
             return result
 
         result["draft_aid"] = draft["aid"]
@@ -1170,6 +1183,8 @@ class BilibiliPoster:
             payload = build_opus_draft_arg(**arg)
             try:
                 data = self._post_opus(DRAFT_OPUS_URL, {"arg": payload}, "保存段模型草稿")
+            except BiliUnknownResult:
+                raise
             except BiliError as e:
                 last_error = e
                 if not any(hint in str(e) for hint in _CATEGORY_HINTS):
@@ -1178,7 +1193,7 @@ class BilibiliPoster:
                 continue
             aid = int((data.get("data") or {}).get("article_id") or 0)
             if not aid:
-                raise BiliError("保存草稿成功但没有返回 article_id")
+                raise BiliUnknownResult("保存草稿成功但没有返回 article_id")
             log_info("[B站] ✓ 段模型草稿已保存: article_id=%s（分区 %s）", aid, category_id)
             return {"aid": aid, "category_id": category_id}
         raise last_error or BiliError("没有可用的投稿分区")
@@ -1233,7 +1248,11 @@ class BilibiliPoster:
         except (BiliError, requests.RequestException) as e:
             # 草稿接口也可能超时：草稿或许已经建好，重投前先看一眼草稿箱
             result["error"] = str(e)
-            log_warning("[B站] 存段模型草稿失败: %s", e)
+            if isinstance(e, (BiliUnknownResult, requests.RequestException)):
+                result["unknown"] = True
+                log_warning("[B站] 存段模型草稿结果不明（草稿可能已创建，不自动重投）: %s", e)
+            else:
+                log_warning("[B站] 存段模型草稿失败: %s", e)
             return result
 
         result["draft_aid"] = draft["aid"]

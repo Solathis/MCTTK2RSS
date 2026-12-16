@@ -327,6 +327,34 @@ class TestEvidenceRedaction:
         assert "deadbeef" not in scrubbed
         assert scrubbed.count("***") == 2
 
+    def test_scrubs_value_before_name_and_single_quotes(self):
+        html = (
+            '<input value="SENTINEL_FORM" name="formhash">'
+            "<input type='password' value='SENTINEL_PASS' name='password'>"
+            '<input name="username" value="user">'
+        )
+
+        scrubbed = _scrub_login_html(html)
+
+        assert "SENTINEL_FORM" not in scrubbed
+        assert "SENTINEL_PASS" not in scrubbed
+        assert scrubbed.count("***") == 2
+        assert 'value="user"' in scrubbed
+
+    def test_scrubs_hidden_auth_and_hash_inputs(self):
+        html = (
+            "<INPUT TYPE='hidden' VALUE='SENTINEL_AUTH' NAME='auth'>"
+            '<input value="SENTINEL_SEC" name="seccodehash">'
+            '<input name="loginhash" value="SENTINEL_LOGIN">'
+        )
+
+        scrubbed = _scrub_login_html(html)
+
+        assert "SENTINEL_AUTH" not in scrubbed
+        assert "SENTINEL_SEC" not in scrubbed
+        assert "SENTINEL_LOGIN" not in scrubbed
+        assert scrubbed.count("***") == 3
+
 
 class TestLoginRetryConfig:
     def test_reads_login_retry_from_config(self, tmp_path):

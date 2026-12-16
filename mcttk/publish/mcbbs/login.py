@@ -31,6 +31,18 @@ _PERMANENT_LOGIN_HINTS = (
     "安全问题", "账号", "冻结", "禁止", "锁定", "尝试",
 )
 
+# 登录页里值必须打码的 input：密码框、表单令牌与会话令牌
+_SENSITIVE_INPUT_NAMES = {
+    "password", "passwd", "pwd", "formhash", "loginhash", "seccodehash", "auth",
+}
+_INPUT_TAG_RE = re.compile(r"<input\b[^>]*>", re.I)
+_INPUT_NAME_ATTR_RE = re.compile(
+    r'''(?<![\w-])name\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))''', re.I,
+)
+_INPUT_VALUE_ATTR_RE = re.compile(
+    r'''(?<![\w-])value\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)''', re.I,
+)
+
 
 class LoginRetryable(RuntimeError):
     """登录流程里可以换新会话重试的失败。
@@ -88,13 +100,26 @@ def _scrub_login_html(html: str) -> str:
 
     auth 的值按「到分隔符为止」整体抹掉，不假设它只含 base64 字符——站点可能用
     URL-safe 的 `-`/`_` 或带 `=` 填充，漏掉就会把会话令牌留在排查文件里。
+    input 按属性名脱敏，不依赖 name/value 的顺序或引号样式。
     """
     html = re.sub(r"(auth=)[^\s\"'&<>]+", r"\1***", html)
-    html = re.sub(r'(name="formhash"[^>]*value=")[^"]*(")', r"\1***\2", html)
-    html = re.sub(r'(name="seccodehash"[^>]*value=")[^"]*(")', r"\1***\2", html)
     html = re.sub(r'(formhash=)[^&\s\"\']+', r"\1***", html)
     html = re.sub(r'(loginhash=)[^&\s\"\']+', r"\1***", html)
-    return re.sub(r'(name="password"[^>]*value=")[^"]*(")', r"\1***\2", html)
+    html = re.sub(r'(seccodehash=)[^&\s\"\']+', r"\1***", html)
+
+    def scrub_input(match: re.Match) -> str:
+        tag = match.group(0)
+        name_match = _INPUT_NAME_ATTR_RE.search(tag)
+        if not name_match:
+            return tag
+        name = next(
+            (group for group in name_match.groups() if group is not None), "",
+        ).strip().lower()
+        if name not in _SENSITIVE_INPUT_NAMES:
+            return tag
+        return _INPUT_VALUE_ATTR_RE.sub('value="***"', tag)
+
+    return _INPUT_TAG_RE.sub(scrub_input, html)
 
 
 def _dump_login_html(tag: str, html: str) -> str:

@@ -179,7 +179,8 @@ def _is_my_threads_list_page(html: str) -> bool:
     return bool(_MY_THREADS_PAGE_RE.search(page))
 
 
-def find_thread_tids_by_title(poster, title: str, *, pages: int = 2) -> set[int] | None:
+def find_thread_tids_by_title(poster, title: str, *, pages: int = 2,
+                              forum_fid: int | None = None) -> set[int] | None:
     """从「我的帖子」里按精确标题收集候选 tid。
 
     读取失败返回 None，与「没有同标题帖子」（空集合）区分：前者不能据此认领任何 tid。
@@ -198,6 +199,7 @@ def find_thread_tids_by_title(poster, title: str, *, pages: int = 2) -> set[int]
     return {
         item.tid for item in threads
         if not item.recy and _normalize_title(item.title) == target
+        and (forum_fid is None or item.forum_fid is None or item.forum_fid == forum_fid)
     }
 
 
@@ -218,6 +220,7 @@ def find_thread_tid_by_title(poster, title: str, *, pages: int = 2) -> int | Non
 
 def find_new_thread_tid_by_title(
     poster, title: str, existing_tids: set[int] | None, *, pages: int = 2,
+    forum_fid: int | None = None,
 ) -> int | None:
     """只认提交前快照之外、精确同标题的唯一新帖。
 
@@ -227,7 +230,7 @@ def find_new_thread_tid_by_title(
     if existing_tids is None:
         log_warning("[MCBBS] 缺少提交前的同标题帖子快照，不认领发帖结果: %s", title)
         return None
-    current = find_thread_tids_by_title(poster, title, pages=pages)
+    current = find_thread_tids_by_title(poster, title, pages=pages, forum_fid=forum_fid)
     if current is None:
         return None
     candidates = current - set(existing_tids)

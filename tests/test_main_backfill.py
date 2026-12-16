@@ -23,6 +23,9 @@ class FakePoster:
 
     def __init__(self, config):
         self.config = config
+        self.base_url = (config or {}).get("base_url") or ""
+        self.username = (config or {}).get("username") or ""
+        self.forum_fid = (config or {}).get("forum_fid")
         self.posted = []
         self.records = []
         self.options = []
@@ -91,6 +94,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(mcbbs, "MCBBSPoster", FakePoster)
     monkeypatch.setattr(mcbbs, "load_poster_config", lambda *a, **k: {
         "base_url": "https://www.mcbbs.co",
+        "username": "newspaper",
         "forum_fid": 45,
     })
     monkeypatch.setattr(main.time, "sleep", lambda *_: None)
@@ -163,7 +167,7 @@ class TestUnknownPostRecovery:
         record_unknown_post_identity(
             str(tmp_path), "news_u", title=title,
             base_url="https://www.mcbbs.co", error="发帖结果不明",
-            existing_tids={100},
+            existing_tids={100}, username="newspaper", forum_fid=45,
         )
         FakePoster.threads = [MyThread(100, title), MyThread(1234, title)]
         _write_posted(tmp_path)
@@ -189,7 +193,7 @@ class TestUnknownPostRecovery:
         record_unknown_post_identity(
             str(tmp_path), "news_u", title=title,
             base_url="https://www.mcbbs.co", error="发帖结果不明",
-            existing_tids={100},
+            existing_tids={100}, username="newspaper", forum_fid=45,
         )
         FakePoster.threads = [MyThread(100, title)]
         _write_posted(tmp_path)
@@ -213,6 +217,7 @@ class TestUnknownPostRecovery:
         record_unknown_post_identity(
             str(tmp_path), "news_u", title=title,
             base_url="https://www.mcbbs.co", error="发帖结果不明",
+            username="newspaper", forum_fid=45,
         )
         FakePoster.threads = [MyThread(1234, title)]
         _write_posted(tmp_path)
@@ -224,6 +229,63 @@ class TestUnknownPostRecovery:
 
         assert FakePoster.instances[-1].posted == []
         assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == []
+        record = load_post_identities(post_identity_path(str(tmp_path)))["news_u"]
+        assert record["state"] == "unknown"
+        assert not enqueued
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"base_url": "https://old.example"},
+            {"username": "other-account"},
+            {"forum_fid": 99},
+        ],
+    )
+    def test_lookup_requires_same_site_account_and_forum(self, env, monkeypatch, overrides):
+        tmp_path, config = env
+        _seed(tmp_path, "news_u")
+        title = "Minecraft 26.4 快照 9"
+        record_unknown_post_identity(
+            str(tmp_path), "news_u", title=title,
+            base_url="https://www.mcbbs.co", error="发帖结果不明",
+            existing_tids={100}, username="newspaper", forum_fid=45,
+        )
+        path = tmp_path / ".mcbbs_posts.json"
+        records = load_post_identities(path)
+        records["news_u"].update(overrides)
+        path.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+        FakePoster.threads = [MyThread(100, title, forum_fid=45), MyThread(1234, title, forum_fid=45)]
+        _write_posted(tmp_path)
+        enqueued = []
+        monkeypatch.setattr(main, "_enqueue_mcbbs_notification",
+                            lambda *a, **k: enqueued.append((a, k)))
+
+        main.run_post([], config)
+
+        assert FakePoster.instances[-1].posted == []
+        assert json.loads((tmp_path / ".posted.json").read_text(encoding="utf-8")) == []
+        record = load_post_identities(path)["news_u"]
+        assert record["state"] == "unknown"
+        assert not enqueued
+
+    def test_lookup_ignores_new_same_title_thread_in_another_forum(self, env, monkeypatch):
+        tmp_path, config = env
+        _seed(tmp_path, "news_u")
+        title = "Minecraft 26.4 快照 9"
+        record_unknown_post_identity(
+            str(tmp_path), "news_u", title=title,
+            base_url="https://www.mcbbs.co", error="发帖结果不明",
+            existing_tids={100}, username="newspaper", forum_fid=45,
+        )
+        FakePoster.threads = [MyThread(100, title, forum_fid=45), MyThread(1234, title, forum_fid=99)]
+        _write_posted(tmp_path)
+        enqueued = []
+        monkeypatch.setattr(main, "_enqueue_mcbbs_notification",
+                            lambda *a, **k: enqueued.append((a, k)))
+
+        main.run_post([], config)
+
+        assert FakePoster.instances[-1].posted == []
         record = load_post_identities(post_identity_path(str(tmp_path)))["news_u"]
         assert record["state"] == "unknown"
         assert not enqueued

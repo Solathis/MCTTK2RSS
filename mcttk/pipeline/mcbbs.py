@@ -65,6 +65,10 @@ def _pending_mcbbs_unknowns(save_dir: str) -> dict:
     return load_unknown_post_identities(post_identity_path(save_dir), strict=True)
 
 
+def _normalize_base_url(url) -> str:
+    return str(url or "").strip().rstrip("/").lower()
+
+
 def _resolve_mcbbs_unknowns(poster, save_dir: str, config: dict, posted: set,
                             poster_state_file: str) -> int:
     """用「我的帖子」精确标题回查结果不明的发帖，确认前绝不让补发队列重发。"""
@@ -74,15 +78,32 @@ def _resolve_mcbbs_unknowns(poster, save_dir: str, config: dict, posted: set,
         if not title:
             log_warning("[发布] 未知发帖结果缺少标题，无法回查: %s", stem)
             continue
-        base_url = str(
-            record.get("base_url") or getattr(poster, "base_url", "") or ""
-        ).strip().rstrip("/")
+        base_url = str(record.get("base_url") or "").strip().rstrip("/")
+        record_base = _normalize_base_url(base_url)
+        poster_base = _normalize_base_url(getattr(poster, "base_url", ""))
+        if not record_base or not poster_base or record_base != poster_base:
+            log_warning("[发布] 发帖记录的站点与当前配置不一致，保留待核对: %s", stem)
+            continue
+        record_user = str(record.get("username") or "").strip()
+        poster_user = str(getattr(poster, "username", "") or "").strip()
+        if not record_user or not poster_user or record_user != poster_user:
+            log_warning("[发布] 发帖记录的账号与当前配置不一致，保留待核对: %s", stem)
+            continue
+        record_fid = record.get("forum_fid")
+        poster_fid = getattr(poster, "forum_fid", None)
+        if (
+            not isinstance(record_fid, int) or isinstance(record_fid, bool)
+            or not isinstance(poster_fid, int) or isinstance(poster_fid, bool)
+            or record_fid != poster_fid
+        ):
+            log_warning("[发布] 发帖记录的版块与当前配置不一致，保留待核对: %s", stem)
+            continue
         snapshot = record.get("existing_tids")
         existing_tids = (
             {tid for tid in snapshot if isinstance(tid, int) and not isinstance(tid, bool)}
             if isinstance(snapshot, list) else None
         )
-        tid = find_new_thread_tid_by_title(poster, title, existing_tids)
+        tid = find_new_thread_tid_by_title(poster, title, existing_tids, forum_fid=record_fid)
         if not tid:
             log_warning("[发布] 发帖结果仍未确认，保留待核对（不自动重发）: %s | %s", stem, title)
             continue

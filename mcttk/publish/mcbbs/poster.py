@@ -187,7 +187,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
                 data[f"attachnew[{aid}][description]"] = ""
 
         # 提交前先记下同标题旧帖：结果不明时只能认快照之外的新帖，不能把旧帖当成本次结果
-        existing_tids = find_thread_tids_by_title(self, title)
+        existing_tids = find_thread_tids_by_title(self, title, forum_fid=self.forum_fid)
         if existing_tids is None:
             log_warning("    ⚠ 无法读取「我的帖子」快照，发帖结果不明时不会自动认领")
         # 调用方在真正 POST 前落盘「可能已发出」的意图；保存失败必须阻止提交
@@ -230,7 +230,7 @@ class MCBBSPoster(LoginMixin, HighlightMixin):
         self, title: str, existing_tids: set[int] | None,
     ) -> PostResult | None:
         """结果不明时只认提交前快照之外、精确同标题的唯一新帖，拒绝列表兜底猜测。"""
-        tid = find_new_thread_tid_by_title(self, title, existing_tids)
+        tid = find_new_thread_tid_by_title(self, title, existing_tids, forum_fid=self.forum_fid)
         if not tid:
             return None
         url = f"{self.base_url}/thread-{tid}-1-1.html"

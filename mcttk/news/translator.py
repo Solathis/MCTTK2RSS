@@ -339,6 +339,10 @@ def translate_text(text, system_prompt=None, use_glossary=True, config=None, glo
             log_error("[翻译] 连接失败: %s", e)
         except requests.exceptions.HTTPError as e:
             log_error("[翻译] HTTP 错误: %s | 响应: %s", e, _short_error(getattr(e, 'response', None)))
+        except requests.exceptions.RequestException as e:
+            # ChunkedEncodingError / ContentDecodingError / TooManyRedirects 等
+            # 也属于瞬时请求异常，必须按 max_retries 重试而不是直接冒泡。
+            log_error("[翻译] 请求异常: %s", e)
         except (KeyError, IndexError) as e:
             log_error("[翻译] 响应格式错误: %s", e)
             return None

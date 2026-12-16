@@ -365,6 +365,31 @@ class TestLoadConfig:
         config = load_config(str(cfg_file))
         assert "openai_compat" in config
 
+    def test_non_utf8_config_uses_defaults(self, tmp_path):
+        cfg_file = tmp_path / "config.json"
+        cfg_file.write_bytes(b"\xff")
+        config = load_config(str(cfg_file))
+        assert "openai_compat" in config
+
+    def test_non_object_config_uses_defaults(self, tmp_path):
+        cfg_file = tmp_path / "config.json"
+        cfg_file.write_text("[]", encoding="utf-8")
+        config = load_config(str(cfg_file))
+        assert "openai_compat" in config
+
+    def test_env_key_does_not_mutate_defaults(self, tmp_path, monkeypatch):
+        from mcttk.core.config import DEFAULT_CONFIG
+
+        missing = str(tmp_path / "missing.json")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-never-real")
+        first = load_config(missing)
+        assert first["openai_compat"]["api_key"] == "sk-test-never-real"
+        monkeypatch.delenv("OPENAI_API_KEY")
+        second = load_config(missing)
+
+        assert second["openai_compat"]["api_key"] == ""
+        assert DEFAULT_CONFIG["openai_compat"]["api_key"] == ""
+
 
 # ── load_glossary ────────────────────────────────────
 
@@ -391,6 +416,14 @@ class TestLoadGlossary:
         f.write_text("invalid", encoding="utf-8")
         result = load_glossary(str(f))
         assert result == {}
+
+    def test_non_utf8_or_non_object_returns_empty(self, tmp_path):
+        bad_bytes = tmp_path / "glossary_bad.json"
+        bad_bytes.write_bytes(b"\xff")
+        assert load_glossary(str(bad_bytes)) == {}
+        bad_shape = tmp_path / "glossary_list.json"
+        bad_shape.write_text("[]", encoding="utf-8")
+        assert load_glossary(str(bad_shape)) == {}
 
     def test_custom_glossary(self, tmp_path):
         import json

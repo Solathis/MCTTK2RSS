@@ -2,6 +2,7 @@
 
 import json
 import os
+from copy import deepcopy
 
 from mcttk.core.log_setup import log_debug, log_error, log_info
 from mcttk.core.utils import CONFIG_DIR
@@ -183,15 +184,15 @@ DEFAULT_CONFIG = {
 
 
 def _deep_merge(a: dict, b: dict) -> dict:
-    """深度合并字典 b 到 a"""
+    """深度合并字典 b 到 a；结果与默认值/调用方输入完全隔离。"""
     if not b:
-        return dict(a)
-    result = dict(a)
+        return deepcopy(a)
+    result = deepcopy(a)
     for key, value in b.items():
         if isinstance(value, dict) and isinstance(result.get(key), dict):
             result[key] = _deep_merge(result[key], value)
         else:
-            result[key] = value
+            result[key] = deepcopy(value)
     return result
 
 
@@ -200,7 +201,7 @@ def load_config(config_path: str = None) -> dict:
     if config_path is None:
         config_path = os.path.join(CONFIG_DIR, "config.json")
 
-    config = dict(DEFAULT_CONFIG)
+    config = deepcopy(DEFAULT_CONFIG)
     if os.path.exists(config_path):
         try:
             # utf-8-sig：Windows 编辑器（记事本另存的「UTF-8」、老版 Visual Studio）会在
@@ -208,8 +209,11 @@ def load_config(config_path: str = None) -> dict:
             # 用户只看到一句「未配置翻译 API」，完全看不出是 BOM 的锅
             with open(config_path, encoding="utf-8-sig") as f:
                 user_config = json.load(f)
-            config = _deep_merge(config, user_config)
-        except (OSError, json.JSONDecodeError) as e:
+            if isinstance(user_config, dict):
+                config = _deep_merge(config, user_config)
+            else:
+                log_error("[配置] 顶层必须是对象，已忽略文件内容: %s", config_path)
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
             log_error(f"[配置] 加载失败，使用默认配置: {e}")
     else:
         log_info(f"[配置] 配置文件不存在: {config_path}")
@@ -240,8 +244,17 @@ def _load_modules_config() -> dict | None:
     modules_cfg_path = os.path.join(CONFIG_DIR, "modules_config.json")
     if os.path.isfile(modules_cfg_path):
         # utf-8-sig：这份配置也是手工编辑的，带 BOM 时 json.load 会直接抛错
-        with open(modules_cfg_path, encoding="utf-8-sig") as f:
-            log_debug("[主] 已加载模块配置: %s", modules_cfg_path)
-            return json.load(f)
+        try:
+            with open(modules_cfg_path, encoding="utf-8-sig") as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+            log_error("[主] 读取模块配置失败，将使用内置默认模块: %s（%s）",
+                      modules_cfg_path, e)
+            return None
+        if not isinstance(data, dict):
+            log_error("[主] 模块配置顶层必须是对象，将使用内置默认模块: %s", modules_cfg_path)
+            return None
+        log_debug("[主] 已加载模块配置: %s", modules_cfg_path)
+        return data
     log_debug("[主] 未找到模块配置，将使用内置默认模块: %s", modules_cfg_path)
     return None

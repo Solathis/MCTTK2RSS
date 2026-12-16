@@ -46,6 +46,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from mcttk.core.utils import save_json_atomic
+
 CFPA_TSV_URL = "https://raw.githubusercontent.com/CFPAOrg/Glossary/main/Vanilla/latest.tsv"
 CFPA_SOURCE_PAGE = "https://github.com/CFPAOrg/Glossary"
 MCMETA_BASE = "https://raw.githubusercontent.com/misode/mcmeta/assets"
@@ -322,13 +324,13 @@ def main(argv: list[str] | None = None) -> int:
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(auto, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    save_json_atomic(str(out), auto, ".glossary-")
     print(f"已写入 {out} ({out.stat().st_size / 1024:.0f} KB)")
 
     if not args.no_index:
         index_out = Path(args.index_out)
         index_out.parent.mkdir(parents=True, exist_ok=True)
-        index_out.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        save_json_atomic(str(index_out), index, ".glossary-index-")
         print(f"已写入 {index_out} ({index_out.stat().st_size / 1024:.0f} KB)")
     return 0
 

@@ -241,6 +241,21 @@ class TestSaveCookies:
         with pytest.raises(LoginError):
             save_cookies(tmp_path / "cookies.json", {"gourl": "x"})
 
+    def test_replace_failure_keeps_old_cookie_file(self, tmp_path, monkeypatch):
+        path = tmp_path / "cookies.json"
+        path.write_text(json.dumps({"SESSDATA": "old"}), encoding="utf-8")
+
+        def boom(src, dst):
+            raise OSError("replace failed")
+
+        monkeypatch.setattr(bili_login.os, "replace", boom)
+
+        with pytest.raises(OSError):
+            save_cookies(path, {"SESSDATA": "new", "bili_jct": "csrf"})
+
+        assert json.loads(path.read_text(encoding="utf-8")) == {"SESSDATA": "old"}
+        assert not list(tmp_path.glob(".*.tmp"))
+
 
 # ── 完整流程 ─────────────────────────────────────────
 

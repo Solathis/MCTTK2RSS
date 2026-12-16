@@ -1164,7 +1164,8 @@ git diff --cached --quiet || {
 - **B站失败补投**：运行期投稿失败才写 `output/.bili_failures.json`，自动补投最多
   `retry.bili_publish_max_attempts` 次（含首次，默认 3）；`unknown` 结果不自动重投。
   保存草稿的读超时、连接重置、5xx、`code=-504`、HTTP 200 但响应不是 JSON 或
-  「成功但没返回 aid/article_id」也按 `unknown` 处理，避免下一轮重复建草稿。
+  「成功但没返回 aid/article_id」或成功响应里的 ID 无法解析也按 `unknown` 处理，避免下一轮
+  重复建草稿；投稿过程中抛出的其他未确认异常同样保留 `unknown`，不会降级成自动补投。
   `.bili_failures.json` 存在但损坏、不可读或不是 JSON 对象时，本轮 B站发布直接中止并保留
   原文件，不会当成空记录继续投稿。
   每次提交前会先把该 stem 记为 `unknown`，成功或明确失败后再更新/清除；若进程在请求前后

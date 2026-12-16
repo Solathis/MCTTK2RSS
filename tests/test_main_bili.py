@@ -36,12 +36,14 @@ class FakeBiliPoster:
     instances = []
     default_outcomes = [LIVE]
     login_error = None
+    post_error = None
 
     def __init__(self, bili_config, http_config=None, session=None):
         self.cfg = bili_config
         self.http_cfg = http_config
         self.outcomes = list(FakeBiliPoster.default_outcomes)
         self.login_error = FakeBiliPoster.login_error
+        self.post_error = FakeBiliPoster.post_error
         self.posted_stems = []
         self.html_paths = []
         self.cover_paths = []
@@ -56,6 +58,8 @@ class FakeBiliPoster:
         self.posted_stems.append(stem)
         self.html_paths.append(html_path)
         self.cover_paths.append(cover_path)
+        if self.post_error:
+            raise self.post_error
         index = min(len(self.posted_stems) - 1, len(self.outcomes) - 1)
         return self.outcomes[index]
 
@@ -65,6 +69,7 @@ def fake_poster(monkeypatch):
     FakeBiliPoster.instances = []
     FakeBiliPoster.default_outcomes = [LIVE]
     FakeBiliPoster.login_error = None
+    FakeBiliPoster.post_error = None
     monkeypatch.setattr(bili_poster, "BilibiliPoster", FakeBiliPoster)
     monkeypatch.setattr(main.time, "sleep", lambda *_: None)
 
@@ -273,6 +278,18 @@ class TestRunPostBili:
         main.run_post_bili([], _make_config(save_dir))
 
         assert _failures(save_dir)["news_a"]["state"] == "unknown"
+        assert len(FakeBiliPoster.instances) == 1
+
+    def test_unconfirmed_exception_keeps_unknown_and_blocks_retry(self, save_dir):
+        FakeBiliPoster.post_error = ValueError("aid 无法解析")
+        item = _write_article(save_dir, "news_a")
+
+        result = main.run_post_bili([item], _make_config(save_dir))
+        main.run_post_bili([], _make_config(save_dir))
+
+        assert result["failed"] == 1
+        assert _failures(save_dir)["news_a"]["state"] == "unknown"
+        assert _state(save_dir) == set()
         assert len(FakeBiliPoster.instances) == 1
 
     def test_full_flow_skips_processed_article_with_unknown_state(self, save_dir):

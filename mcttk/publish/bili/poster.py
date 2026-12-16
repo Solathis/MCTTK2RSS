@@ -784,11 +784,16 @@ class BilibiliPoster:
                     raise
                 log_warning("[B站] 分区 %s 不可用，尝试下一个: %s", category_id, e)
                 continue
-            aid = (data.get("data") or {}).get("aid")
-            if not aid:
+            raw_aid = (data.get("data") or {}).get("aid")
+            if not raw_aid:
                 raise BiliUnknownResult("保存草稿成功但没有返回 aid")
+            try:
+                aid = int(raw_aid)
+            except (TypeError, ValueError) as e:
+                # 请求已经成功、草稿已生成，只是响应字段不符合预期；结果仍不可确认
+                raise BiliUnknownResult(f"保存草稿成功但 aid 无法解析: {raw_aid!r}") from e
             log_info("[B站] ✓ 草稿已保存: aid=%s（分区 %s）", aid, category_id)
-            return {"aid": int(aid), "category_id": category_id, "payload": payload}
+            return {"aid": aid, "category_id": category_id, "payload": payload}
         raise last_error or BiliError("没有可用的投稿分区")
 
     def submit(self, draft: dict, title: str, content: str, summary: str = "",
@@ -1196,7 +1201,14 @@ class BilibiliPoster:
                     raise
                 log_warning("[B站] 分区 %s 不可用，尝试下一个: %s", category_id, e)
                 continue
-            aid = int((data.get("data") or {}).get("article_id") or 0)
+            raw_aid = (data.get("data") or {}).get("article_id")
+            try:
+                aid = int(raw_aid) if raw_aid else 0
+            except (TypeError, ValueError) as e:
+                # 请求已经成功、草稿已生成，只是响应字段不符合预期；结果仍不可确认
+                raise BiliUnknownResult(
+                    f"保存段模型草稿成功但 article_id 无法解析: {raw_aid!r}"
+                ) from e
             if not aid:
                 raise BiliUnknownResult("保存草稿成功但没有返回 article_id")
             log_info("[B站] ✓ 段模型草稿已保存: article_id=%s（分区 %s）", aid, category_id)

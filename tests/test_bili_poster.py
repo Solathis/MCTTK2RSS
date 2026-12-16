@@ -421,6 +421,15 @@ class TestPublish:
         assert result["ok"] is False
         assert result["unknown"] is True
 
+    def test_draft_unparseable_aid_is_marked_unknown(self, cookies):
+        session = FakeSession(ok({"aid": "not-a-number"}))
+
+        result = make_poster(session, submit="publish").publish("标题", "<p>正文</p>")
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+        assert session.urls("POST") == [bili_poster.DRAFT_URL]
+
     def test_non_json_response(self, cookies):
         session = FakeSession(FakeResponse(raw_text="<html>oops</html>"))
         with pytest.raises(BiliError):
@@ -1087,6 +1096,17 @@ class TestPostNewsFileOpus:
     def test_draft_missing_article_id_is_marked_unknown(self, cookies, tmp_path):
         json_path, opus_path = _write_opus_article(tmp_path)
         session = FakeSession(FakeResponse({"code": 0, "data": {}}))
+
+        result = _opus_poster(session, submit="publish").post_news_file(
+            "news_x", str(json_path), str(opus_path)
+        )
+
+        assert result["ok"] is False
+        assert result["unknown"] is True
+
+    def test_draft_unparseable_article_id_is_marked_unknown(self, cookies, tmp_path):
+        json_path, opus_path = _write_opus_article(tmp_path)
+        session = FakeSession(FakeResponse({"code": 0, "data": {"article_id": "oops"}}))
 
         result = _opus_poster(session, submit="publish").post_news_file(
             "news_x", str(json_path), str(opus_path)

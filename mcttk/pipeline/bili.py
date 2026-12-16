@@ -407,7 +407,8 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
             result["failed"] += 1
             log_error("[专栏] ✗ 投稿异常: %s | %s（用时 %s）",
                       stem, e, elapsed_since(item_started), exc_info=True)
-            _record_bili_failure(save_dir, stem, config, error=str(e))
+            # 异常原因不明时请求可能已产生稿件，保留提交前写入的 unknown，不能降级成自动重投
+            _record_bili_failure(save_dir, stem, config, error=str(e), unknown=True)
             continue
 
         if not outcome.get("ok"):

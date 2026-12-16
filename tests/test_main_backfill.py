@@ -29,6 +29,7 @@ class FakePoster:
         self.posted = []
         self.records = []
         self.options = []
+        self.highlights = []
         FakePoster.instances.append(self)
 
     def login(self):
@@ -43,6 +44,9 @@ class FakePoster:
 
     def fetch_my_threads(self, pages=2):
         return list(FakePoster.threads)
+
+    def _register_highlight(self, stem, news_dir, result, news_type, title):
+        self.highlights.append((stem, news_type, result.tid, title))
 
 
 class FailingLoginPoster(FakePoster):
@@ -184,6 +188,9 @@ class TestUnknownPostRecovery:
         assert record["state"] == "posted"
         assert record["tid"] == 1234
         assert record["tid_source"] == "我的帖子回查"
+        assert FakePoster.instances[-1].highlights == [
+            ("news_u", "java_snapshot", 1234, title),
+        ], "跨轮确认成功后也要和即时回查一样登记高亮意图"
         assert enqueued
 
     def test_unresolved_unknown_stays_blocked(self, env, monkeypatch):

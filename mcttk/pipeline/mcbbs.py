@@ -1,6 +1,7 @@
 """mcttk/pipeline/mcbbs.py — MCBBS 发帖流程编排。"""
 
 import glob
+import json
 import os
 import time
 
@@ -17,6 +18,7 @@ from mcttk.publish.mcbbs.identity import (
     record_post_identity,
 )
 from mcttk.publish.mcbbs.models import PostResult
+from mcttk.publish.mcbbs.posting import _resolve_news_type
 
 
 def _backfill_enabled(config: dict) -> bool:
@@ -69,6 +71,37 @@ def _normalize_base_url(url) -> str:
     return str(url or "").strip().rstrip("/").lower()
 
 
+def _local_mcbbs_news_type(save_dir: str, stem: str, title: str) -> str | None:
+    """从本地产物恢复发帖分类；读不到或正文为空时返回 None，不猜。"""
+    json_path = os.path.join(save_dir, stem + ".json")
+    txt_path = os.path.join(save_dir, stem + ".txt")
+    try:
+        with open(json_path, encoding="utf-8") as f:
+            meta = json.load(f)
+        with open(txt_path, encoding="utf-8") as f:
+            message = f.read().strip()
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        log_warning("[发布] 读取本地产物失败，无法确定分类，跳过补高亮登记: %s", stem, exc_info=True)
+        return None
+    if not message or not isinstance(meta, dict):
+        return None
+    original_title = str(meta.get("title") or "").strip()
+    return _resolve_news_type(message, original_title, title)
+
+
+def _register_resolved_highlight(poster, save_dir: str, stem: str, result: PostResult,
+                                 title: str) -> None:
+    """跨轮确认发帖成功后补登记高亮意图；失败不影响已确认的发帖与通知。"""
+    news_type = _local_mcbbs_news_type(save_dir, stem, title)
+    if news_type is None:
+        log_warning("[发布] 无法确认文章分类，跳过补高亮登记: %s", stem)
+        return
+    try:
+        poster._register_highlight(stem, save_dir, result, news_type, title)
+    except Exception as e:  # noqa: BLE001 - 高亮登记失败不该回滚已确认的发帖
+        log_warning("[发布] 补登记高亮失败（不影响已确认发帖）: %s（%s）", stem, e, exc_info=True)
+
+
 def _resolve_mcbbs_unknowns(poster, save_dir: str, config: dict, posted: set,
                             poster_state_file: str) -> int:
     """用「我的帖子」精确标题回查结果不明的发帖，确认前绝不让补发队列重发。"""
@@ -113,6 +146,7 @@ def _resolve_mcbbs_unknowns(poster, save_dir: str, config: dict, posted: set,
             save_dir, stem, title=title, base_url=base_url, result=result,
             tid_source=TID_SOURCE_LOOKUP,
         )
+        _register_resolved_highlight(poster, save_dir, stem, result, title)
         posted.add(stem)
         save_posted(poster_state_file, posted)
         _enqueue_mcbbs_notification(

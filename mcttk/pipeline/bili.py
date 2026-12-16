@@ -6,7 +6,7 @@ import os
 import time
 
 import mcttk.notify as notify
-from mcttk.core.config import _load_modules_config
+from mcttk.core.config import _load_modules_config, config_int
 from mcttk.core.log_setup import elapsed_since, log_debug, log_error, log_info, log_warning
 from mcttk.core.utils import (
     classify_article_type,
@@ -203,6 +203,21 @@ def _bili_body_limit(config: dict) -> int | None:
     return limit
 
 
+def _bili_interval_seconds(config: dict) -> float:
+    value = (config.get("bilibili") or {}).get("interval_seconds")
+    if value in (None, ""):
+        return 0.0
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        log_warning("[专栏] bilibili.interval_seconds 不是数字（%r），按 0 处理", value)
+        return 0.0
+    if seconds < 0:
+        log_warning("[专栏] bilibili.interval_seconds 是负数（%r），按 0 处理", value)
+        return 0.0
+    return seconds
+
+
 def _bili_keep_headings(config: dict) -> list[str]:
     """免裁小节的标题关键词（bilibili.keep_bilingual_headings）。配错时返回空列表 = 不保护。"""
     value = (config.get("bilibili") or {}).get("keep_bilingual_headings")
@@ -309,7 +324,7 @@ def _publish_bili_queue(poster, queue: list, config: dict, posted: set) -> dict:
     result = {"success": 0, "failed": 0, "pending_review": 0, "urls": [], "drafts": []}
     save_dir = config["output"]["save_dir"]
     state_file = _bili_state_file(save_dir)
-    interval = float((config.get("bilibili") or {}).get("interval_seconds") or 0)
+    interval = _bili_interval_seconds(config)
     modules_cfg = _load_modules_config()
     renderer = _bili_renderer(config)
     suffix = _bili_content_suffix(renderer)
@@ -455,7 +470,7 @@ def _filter_bili_queue(pending: list, bili_cfg: dict) -> list:
     for item in pending:
         try:
             reason = _bili_skip_reason(item[2], bili_cfg)
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
             # 读不出元数据就不替用户做决定：照旧投，失败会由投稿阶段报错
             log_debug("[专栏] 读取元数据失败，按可投处理: %s（%s）", item[2], e)
             kept.append(item)
@@ -477,7 +492,10 @@ def _bili_cap_queue(pending: list, bili_cfg: dict) -> list:
     全流程模式只把「当批新文章」排进队列，被截掉的篇目下轮不会自动补上，
     要用 --post-only 补投——日志里说清楚，别让人以为下次运行会接着投。
     """
-    max_per_run = int(bili_cfg.get("max_per_run") or 0)
+    max_per_run = config_int(
+        bili_cfg.get("max_per_run") or 0, 0,
+        name="bilibili.max_per_run", minimum=0,
+    )
     if max_per_run <= 0 or len(pending) <= max_per_run:
         return pending
     log_info("[专栏] 本次限投 %d 篇，其余 %d 篇本次不投（bilibili.max_per_run；"

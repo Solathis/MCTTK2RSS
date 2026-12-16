@@ -250,6 +250,24 @@ class TestHtmlFallback:
 
         assert SECTION_NAME in result
 
+    def test_section_without_name_is_skipped(self, monkeypatch):
+        _install(monkeypatch, [("/hc/en-us/categories/kb", FakeResponse(200, text=KB_HTML))])
+        config = _cfg(use_api=False)
+        config["feedback_site"]["sections"] = [
+            {"section_id": SECTION_ID, "enabled": True, "articles_count": 3},
+        ]
+
+        assert feedback.FeedbackScraper(config).get_latest_articles() == {}
+
+    def test_bad_articles_count_falls_back(self, monkeypatch):
+        _install(monkeypatch, [("/hc/en-us/categories/kb", FakeResponse(200, text=KB_HTML))])
+
+        result = feedback.FeedbackScraper(
+            _cfg(use_api=False, articles_count="oops")
+        ).get_latest_articles()
+
+        assert SECTION_NAME in result
+
 
 class TestRateLimit:
     def test_429_waits_for_retry_after(self, monkeypatch):

@@ -191,3 +191,22 @@ class TestTranslateBlocksParsing:
         blocks, _ = self._run(monkeypatch, "你好\n世界", n_texts=2)
         assert blocks[0]["translated_text"] == "你好"
         assert blocks[1]["translated_text"] == "世界"
+
+    def test_bad_concurrency_config_falls_back(self, monkeypatch):
+        monkeypatch.setattr(
+            translator, "translate_text",
+            lambda *a, **k: json.dumps(
+                {"translations": [{"id": "t0000", "translated_text": "好"}]},
+                ensure_ascii=False,
+            ),
+        )
+        config = _cfg()
+        config["concurrency"] = {
+            "translation_workers": "oops",
+            "batch_max_chars": "oops",
+            "batch_max_items": "oops",
+        }
+
+        blocks = translate_blocks(_blocks("hi"), config=config, glossary={})
+
+        assert blocks[0]["translated_text"] == "好"

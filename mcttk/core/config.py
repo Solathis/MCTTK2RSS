@@ -4,7 +4,7 @@ import json
 import os
 from copy import deepcopy
 
-from mcttk.core.log_setup import log_debug, log_error, log_info
+from mcttk.core.log_setup import log_debug, log_error, log_info, log_warning
 from mcttk.core.utils import CONFIG_DIR
 
 DEFAULT_CONFIG = {
@@ -258,3 +258,20 @@ def _load_modules_config() -> dict | None:
         return data
     log_debug("[主] 未找到模块配置，将使用内置默认模块: %s", modules_cfg_path)
     return None
+
+
+def config_int(value, default: int, *, name: str, minimum: int | None = None,
+               maximum: int | None = None) -> int:
+    """读配置里的整数；写错时告警并回退默认/上下界，避免一处笔误废掉整轮。"""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        log_warning("[配置] %s 不是整数（%r），按默认值 %d 处理", name, value, default)
+        return default
+    if minimum is not None and number < minimum:
+        log_warning("[配置] %s 小于下限（%r < %d），按下限处理", name, value, minimum)
+        return minimum
+    if maximum is not None and number > maximum:
+        log_warning("[配置] %s 超过上限（%r > %d），按上限处理", name, value, maximum)
+        return maximum
+    return number

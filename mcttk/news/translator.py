@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
-from mcttk.core.config import _get_cfg
+from mcttk.core.config import _get_cfg, config_int
 from mcttk.core.glossary import (
     _get_glossary,
     build_glossary_prompt_for,
@@ -251,12 +251,21 @@ def translate_text(text, system_prompt=None, use_glossary=True, config=None, glo
     endpoint = cfg["openai_compat"]["endpoint"]
     api_key = cfg["openai_compat"]["api_key"]
     model = cfg["openai_compat"]["model"]
-    max_tokens = int(cfg["openai_compat"].get("max_tokens", 10000))
-    timeout = int(cfg["openai_compat"].get("timeout", 120))
+    max_tokens = config_int(
+        cfg["openai_compat"].get("max_tokens", 10000), 10000,
+        name="openai_compat.max_tokens", minimum=1,
+    )
+    timeout = config_int(
+        cfg["openai_compat"].get("timeout", 120), 120,
+        name="openai_compat.timeout", minimum=1,
+    )
     # 翻译请求带着 bearer API key，这里的 verify 必须是 ca_bundle/verify_ssl 的统一判定，
     # 否则配了 ca_bundle 的 TLS 解密环境会在这一步直接证书报错
     verify = http_verify(cfg["http"])
-    max_retries = int(cfg.get("retry", {}).get("translation", {}).get("max_retries", 3))
+    max_retries = config_int(
+        cfg.get("retry", {}).get("translation", {}).get("max_retries", 3), 3,
+        name="retry.translation.max_retries", minimum=0,
+    )
     proxies = _make_proxies(cfg)
 
     if not api_key or "********" in api_key:
@@ -479,11 +488,23 @@ def translate_blocks(blocks: list, config=None, glossary=None) -> list:
         return blocks
 
     translate_started = time.monotonic()
-    max_workers = int(cfg.get("concurrency", {}).get("translation_workers", 3))
-    batch_max_chars = int(cfg.get("concurrency", {}).get("batch_max_chars", 1000))
-    batch_max_items = int(cfg.get("concurrency", {}).get("batch_max_items", 10))
+    max_workers = config_int(
+        cfg.get("concurrency", {}).get("translation_workers", 3), 3,
+        name="concurrency.translation_workers", minimum=1, maximum=32,
+    )
+    batch_max_chars = config_int(
+        cfg.get("concurrency", {}).get("batch_max_chars", 1000), 1000,
+        name="concurrency.batch_max_chars", minimum=1,
+    )
+    batch_max_items = config_int(
+        cfg.get("concurrency", {}).get("batch_max_items", 10), 10,
+        name="concurrency.batch_max_items", minimum=1,
+    )
     # 返回被截断时允许拆几层重试（0 = 不重试，退回"整批丢弃"的旧行为）
-    parse_retries = int(cfg.get("retry", {}).get("translation", {}).get("parse_retries", 2))
+    parse_retries = config_int(
+        cfg.get("retry", {}).get("translation", {}).get("parse_retries", 2), 2,
+        name="retry.translation.parse_retries", minimum=0,
+    )
     batches = _chunk_items_for_translation(items_to_translate, max_chars=batch_max_chars, max_items=batch_max_items)
     system_prompt = cfg["prompts"]["translate_blocks_system"]
     translate_idx_to_translation = {}
@@ -602,8 +623,14 @@ def translate_blocks(blocks: list, config=None, glossary=None) -> list:
             gls,
             run_repair_batch,
             cfg["prompts"],
-            max_rounds=int(gls_cfg.get("verify_max_rounds", 1)),
-            max_items=int(gls_cfg.get("verify_max_items", 20)),
+            max_rounds=config_int(
+                gls_cfg.get("verify_max_rounds", 1), 1,
+                name="glossary.verify_max_rounds", minimum=0,
+            ),
+            max_items=config_int(
+                gls_cfg.get("verify_max_items", 20), 20,
+                name="glossary.verify_max_items", minimum=0,
+            ),
         )
 
     translated_count = 0

@@ -8,6 +8,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
+from mcttk.core.config import config_int
 from mcttk.core.log_setup import (
     elapsed_since,
     log_debug,
@@ -349,7 +350,10 @@ class FeedbackScraper:
             section_id = section_config.get('section_id')
             if not section_name or not section_id:
                 continue
-            articles_count = int(section_config.get('articles_count', limit_per_section))
+            articles_count = config_int(
+                section_config.get('articles_count', limit_per_section), limit_per_section,
+                name=f"feedback_site.sections[{section_name}].articles_count", minimum=1,
+            )
             data = self._api_get(
                 f"sections/{section_id}/articles.json",
                 params={
@@ -421,9 +425,15 @@ class FeedbackScraper:
         for section_config in configured_sections:
             if not section_config.get('enabled', True):
                 continue
-            section_name = section_config['name']
+            section_name = section_config.get('name')
+            if not section_name:
+                log_warning("[Feedback] 配置栏目缺少 name，跳过")
+                continue
             section_name_cn = section_config.get('name_cn', section_name)
-            articles_count = section_config.get('articles_count', limit_per_section)
+            articles_count = config_int(
+                section_config.get('articles_count', limit_per_section), limit_per_section,
+                name=f"feedback_site.sections[{section_name}].articles_count", minimum=1,
+            )
             if section_name in sections_data:
                 section_info = sections_data[section_name]
                 articles = section_info['articles'][:articles_count]

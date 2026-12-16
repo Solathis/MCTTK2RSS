@@ -518,6 +518,15 @@ class TestRunPostBili:
 
         assert FakeBiliPoster.instances[0].cover_paths[0].endswith("news_a.jpg")
 
+    def test_bad_max_per_run_and_interval_do_not_crash(self, save_dir):
+        item = _write_article(save_dir, "news_a")
+
+        result = main.run_post_bili(
+            [item], _make_config(save_dir, max_per_run="oops", interval_seconds="oops")
+        )
+
+        assert result["success"] == 1
+
 
 # ── run_post_only_bili ───────────────────────────────
 
@@ -589,6 +598,13 @@ class TestPublishFilters:
     def test_unreadable_json_is_kept(self, save_dir):
         """元数据读不出来时不替用户做决定：照旧投，失败由投稿阶段报。"""
         item = ("news_broken", str(save_dir / "news_broken.txt"), str(save_dir / "news_broken.json"))
+
+        assert main._filter_bili_queue([item], self.FILTERS) == [item]
+
+    def test_non_utf8_json_does_not_abort_filter(self, save_dir):
+        broken = save_dir / "news_bad.json"
+        broken.write_bytes(b"\xff")
+        item = ("news_bad", str(save_dir / "news_bad.txt"), str(broken))
 
         assert main._filter_bili_queue([item], self.FILTERS) == [item]
 
